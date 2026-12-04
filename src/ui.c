@@ -1,5 +1,9 @@
 #include "ui.h"
 #include "file_loader.h"
+#include "index.h"
+#include "search.h"
+#include "persistence.h"
+#include "benchmark.h"
 #include <stdlib.h>
 
 #include <ctype.h>
@@ -86,9 +90,49 @@ void display_statistics(const InvertedIndex *idx)
     }
 }
 
+static InvertedIndex *build_index(Document *docs, int count, const StopwordList *stopwords)
+{
+    InvertedIndex *idx = create_index(HASH_TABLE_SIZE, docs, count);
+    if (!idx) return NULL;
+    for (int i = 0; i < count; ++i) {
+        char *content = read_file_content(docs[i].filepath);
+        normalize_text(content);
+        int n;
+        char **tokens = tokenize_text(content, stopwords, &n);
+        free(content);
+        bool ok = tokens != NULL;
+        for (int j = 0; ok && j < n; ++j) {
+            if (strlen(tokens[j]) < MAX_WORD_LEN)
+                ok = index_add_term(idx, tokens[j], docs[i].doc_id);
+        }
+        free_tokens(tokens, n);
+        if (!ok) {
+            fprintf(stderr, "Could not index %s\n", docs[i].filepath);
+            free_index(idx);
+            return NULL;
+        }
+    }
+    return idx;
+}
+
+void display_search_results(const SearchResult *results, int count, const InvertedIndex *idx)
+{
+    if (!count) puts("No matches.");
+    for (int i = 0; i < count; ++i) {
+        int id = results[i].doc_id;
+        printf("%d. %s (document %d, score %.3f)\n",
+               i + 1, idx->docs[id].title, id, results[i].score);
+    }
+}
+
 void run_cli_loop(void)
 {
     InvertedIndex corpus = {0};
+    InvertedIndex *idx = NULL;
+    StopwordList *stopwords = load_stopwords("stopwords.txt");
+    SearchResult *results = NULL;
+    int result_count = 0;
+    char query[MAX_PATH_LEN] = "";
     for (;;) {
         show_menu();
         int choice = read_choice();
@@ -113,6 +157,10 @@ void run_cli_loop(void)
             int count;
             Document *docs = load_document_metadata(input, &count);
             if (docs) {
+                free(results);
+                results = NULL;
+                free_index(idx);
+                idx = NULL;
                 free(corpus.docs);
                 corpus.docs = docs;
                 corpus.total_docs = count;
@@ -123,7 +171,8 @@ void run_cli_loop(void)
             break;
         }
         case 4:
-            display_statistics(&corpus);
+            if (idx) index_print_stats(idx, stdout);
+            else display_statistics(&corpus);
             break;
         case 5: {
             if (!corpus.docs) {
@@ -141,11 +190,28 @@ void run_cli_loop(void)
                 view_document_content(&corpus, (int)id);
             break;
         }
-        case 2: puts("Build Index requires the indexing module."); break;
-        case 3: puts("Search requires the search and indexing modules."); break;
+        case 2:
+            if (!corpus.docs) { puts("Load documents first."); break; }
+            free(results);
+            results = NULL;
+            free_index(idx);
+            idx = build_index(corpus.docs, corpus.total_docs, stopwords);
+            puts(idx ? "Index ready." : "Index build failed.");
+            break;
+        case 3:
+            if (!idx) { puts("Build the index first."); break; }
+            if (!prompt_line("Search query: ", input, sizeof input)) break;
+            strcpy(query, input);
+            free(results);
+            results = search_index(idx, stopwords, query, 10, &result_count);
+            display_search_results(results, result_count, idx);
+            break;
         case 6: puts("Save Report requires the results export module."); break;
         case 7: puts("Benchmark requires the benchmark and indexing modules."); break;
         }
     }
+    free(results);
+    free_index(idx);
+    free_stopwords(stopwords);
     free(corpus.docs);
 }
