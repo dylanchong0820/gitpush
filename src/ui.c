@@ -206,7 +206,14 @@ void run_cli_loop(void)
             results = search_index(idx, stopwords, query, 10, &result_count);
             display_search_results(results, result_count, idx);
             break;
-        case 6: puts("Save Report requires the results export module."); break;
+        case 6:
+            if (!results) { puts("Search for matching documents first."); break; }
+            if (!prompt_line("New CSV file: ", input, sizeof input)) break;
+            if (export_results_csv(results, result_count, idx, query, input) == 0)
+                puts("Report saved.");
+            else
+                puts("Could not create report. Choose a new writable filename.");
+            break;
         case 7: puts("Benchmark requires the benchmark and indexing modules."); break;
         }
     }

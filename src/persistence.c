@@ -200,3 +200,33 @@ int save_index_binary(const InvertedIndex* idx, const char* filepath) {
     return 0;
 }
  
+static void write_csv_field(FILE *out, const char *value)
+{
+    fputc('"', out);
+    for (; *value; ++value) {
+        if (*value == '"') fputc('"', out);
+        fputc(*value, out);
+    }
+    fputc('"', out);
+}
+
+int export_results_csv(const SearchResult *results, int count,
+                       const InvertedIndex *idx, const char *query, const char *path)
+{
+    FILE *out = fopen(path, "wx");
+    if (!out) return -1;
+    fputs("query,rank,document_id,title,score,matched_terms\n", out);
+    for (int i = 0; i < count; ++i) {
+        int id = results[i].doc_id;
+        write_csv_field(out, query);
+        fprintf(out, ",%d,%d,", i + 1, id);
+        write_csv_field(out, idx->docs[id].title);
+        fprintf(out, ",%.8g,%d\n", results[i].score, results[i].matched_terms_count);
+    }
+    int failed = ferror(out);
+    if (fclose(out) || failed) {
+        remove(path);
+        return -1;
+    }
+    return 0;
+}
