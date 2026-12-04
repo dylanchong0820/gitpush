@@ -1,2 +1,227 @@
-#include "common.h"
+#include "ui.h"
+#include "file_loader.h"
+#include "index.h"
+#include "search.h"
+#include "persistence.h"
+#include "benchmark.h"
+#include <stdlib.h>
 
+#include <ctype.h>
+#include <stdio.h>
+#include <string.h>
+
+static const char *const options[] = {
+    "Load Documents", "Build Index", "Search", "Statistics",
+    "View Document", "Save Report", "Benchmark", "Exit"
+};
+
+enum { OPTION_COUNT = sizeof options / sizeof options[0] };
+
+static void show_menu(void)
+{
+    puts("\nDocument Search and Information Retrieval");
+    for (int i = 0; i < OPTION_COUNT; ++i) {
+        printf("%d. %s\n", i + 1, options[i]);
+    }
+    printf("Choose an option (1-%d): ", OPTION_COUNT);
+    fflush(stdout);
+}
+
+static int read_choice(void)
+{
+    char line[128];
+    if (fgets(line, sizeof line, stdin) == NULL) {
+        return EOF;
+    }
+
+    if (strchr(line, '\n') == NULL && !feof(stdin)) {
+        int ch;
+        while ((ch = getchar()) != '\n' && ch != EOF) {
+        }
+        return 0;
+    }
+
+    const char *p = line;
+    while (isspace((unsigned char)*p)) {
+        ++p;
+    }
+    if (*p < '1' || *p > '0' + OPTION_COUNT) {
+        return 0;
+    }
+    int choice = *p++ - '0';
+    while (isspace((unsigned char)*p)) {
+        ++p;
+    }
+    return *p == '\0' ? choice : 0;
+}
+
+static int prompt_line(const char *prompt, char *line, int capacity)
+{
+    fputs(prompt, stdout);
+    fflush(stdout);
+    if (!fgets(line, capacity, stdin)) return 0;
+    if (!strchr(line, '\n') && !feof(stdin)) {
+        int ch;
+        while ((ch = getchar()) != '\n' && ch != EOF) {}
+        puts("Input too long.");
+        return 0;
+    }
+    line[strcspn(line, "\r\n")] = '\0';
+    return line[0] != '\0';
+}
+
+void view_document_content(const InvertedIndex *idx, int doc_id)
+{
+    char *content = read_file_content(idx->docs[doc_id].filepath);
+    if (content) {
+        puts(content);
+        free(content);
+    } else {
+        puts("Could not read the document.");
+    }
+}
+
+void display_statistics(const InvertedIndex *idx)
+{
+    printf("Loaded documents: %d\n", idx->total_docs);
+    if (idx->buckets) {
+        printf("Indexed terms: %ld\nUnique terms: %d\n",
+               idx->total_corpus_terms, idx->total_unique_terms);
+    }
+}
+
+static InvertedIndex *build_index(Document *docs, int count, const StopwordList *stopwords)
+{
+    InvertedIndex *idx = create_index(HASH_TABLE_SIZE, docs, count);
+    if (!idx) return NULL;
+    for (int i = 0; i < count; ++i) {
+        char *content = read_file_content(docs[i].filepath);
+        normalize_text(content);
+        int n;
+        char **tokens = tokenize_text(content, stopwords, &n);
+        free(content);
+        bool ok = tokens != NULL;
+        for (int j = 0; ok && j < n; ++j) {
+            if (strlen(tokens[j]) < MAX_WORD_LEN)
+                ok = index_add_term(idx, tokens[j], docs[i].doc_id);
+        }
+        free_tokens(tokens, n);
+        if (!ok) {
+            fprintf(stderr, "Could not index %s\n", docs[i].filepath);
+            free_index(idx);
+            return NULL;
+        }
+    }
+    return idx;
+}
+
+void display_search_results(const SearchResult *results, int count, const InvertedIndex *idx)
+{
+    if (!count) puts("No matches.");
+    for (int i = 0; i < count; ++i) {
+        int id = results[i].doc_id;
+        printf("%d. %s (document %d, score %.3f)\n",
+               i + 1, idx->docs[id].title, id, results[i].score);
+    }
+}
+
+void run_cli_loop(void)
+{
+    InvertedIndex corpus = {0};
+    InvertedIndex *idx = NULL;
+    StopwordList *stopwords = load_stopwords("stopwords.txt");
+    SearchResult *results = NULL;
+    int result_count = 0;
+    char query[MAX_PATH_LEN] = "";
+    for (;;) {
+        show_menu();
+        int choice = read_choice();
+        if (choice == EOF) {
+            if (ferror(stdin)) {
+                fputs("Error reading menu input.\n", stderr);
+            }
+            break;
+        }
+        if (choice == OPTION_COUNT) {
+            puts("Goodbye.");
+            break;
+        }
+        if (choice == 0) {
+            puts("Invalid input. Enter one menu number from 1 to 8.");
+            continue;
+        }
+        char input[MAX_PATH_LEN];
+        switch (choice) {
+        case 1: {
+            if (!prompt_line("Document folder: ", input, sizeof input)) break;
+            int count;
+            Document *docs = load_document_metadata(input, &count);
+            if (docs) {
+                free(results);
+                results = NULL;
+                free_index(idx);
+                idx = NULL;
+                free(corpus.docs);
+                corpus.docs = docs;
+                corpus.total_docs = count;
+                display_statistics(&corpus);
+            } else {
+                puts("No readable documents loaded.");
+            }
+            break;
+        }
+        case 4:
+            if (idx) index_print_stats(idx, stdout);
+            else display_statistics(&corpus);
+            break;
+        case 5: {
+            if (!corpus.docs) {
+                puts("Load documents first.");
+                break;
+            }
+            for (int i = 0; i < corpus.total_docs; ++i)
+                printf("%d. %s\n", i, corpus.docs[i].title);
+            if (!prompt_line("Document ID: ", input, sizeof input)) break;
+            char *end;
+            long id = strtol(input, &end, 10);
+            if (end == input || *end || id < 0 || id >= corpus.total_docs)
+                puts("Invalid document ID.");
+            else
+                view_document_content(&corpus, (int)id);
+            break;
+        }
+        case 2:
+            if (!corpus.docs) { puts("Load documents first."); break; }
+            free(results);
+            results = NULL;
+            free_index(idx);
+            idx = build_index(corpus.docs, corpus.total_docs, stopwords);
+            puts(idx ? "Index ready." : "Index build failed.");
+            break;
+        case 3:
+            if (!idx) { puts("Build the index first."); break; }
+            if (!prompt_line("Search query: ", input, sizeof input)) break;
+            strcpy(query, input);
+            free(results);
+            results = search_index(idx, stopwords, query, 10, &result_count);
+            display_search_results(results, result_count, idx);
+            break;
+        case 6:
+            if (!results) { puts("Search for matching documents first."); break; }
+            if (!prompt_line("New CSV file: ", input, sizeof input)) break;
+            if (export_results_csv(results, result_count, idx, query, input) == 0)
+                puts("Report saved.");
+            else
+                puts("Could not create report. Choose a new writable filename.");
+            break;
+        case 7:
+            if (idx) execute_benchmark_suite(idx, stopwords);
+            else puts("Build the index first.");
+            break;
+        }
+    }
+    free(results);
+    free_index(idx);
+    free_stopwords(stopwords);
+    free(corpus.docs);
+}

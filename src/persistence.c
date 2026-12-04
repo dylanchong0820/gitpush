@@ -516,6 +516,7 @@ InvertedIndex* load_index_binary(const char* filepath) {
                 goto fail;
             }
         }
+        node->tail = tail;  // remember the last posting
     }
  
     // Final check: the totals must match the header and nothing may be left over.
