@@ -246,4 +246,4 @@ int save_index_binary(const InvertedIndex* idx, const char* filepath) {
     // Success.
     return 0;
 }
- 
+
