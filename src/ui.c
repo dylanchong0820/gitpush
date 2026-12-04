@@ -214,7 +214,10 @@ void run_cli_loop(void)
             else
                 puts("Could not create report. Choose a new writable filename.");
             break;
-        case 7: puts("Benchmark requires the benchmark and indexing modules."); break;
+        case 7:
+            if (idx) execute_benchmark_suite(idx, stopwords);
+            else puts("Build the index first.");
+            break;
         }
     }
     free(results);
