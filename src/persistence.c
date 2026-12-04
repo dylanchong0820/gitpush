@@ -62,7 +62,7 @@ static uint32_t checksum_update(uint32_t hash, const void* data, size_t n) {
 
 
 // Bundles the file, the checksum so far, and an ok flag (0 = a write failed).
- typedef struct {
+typedef struct {
     FILE* f;
     uint32_t sum;
     int ok;
@@ -81,6 +81,18 @@ static void write_bytes(Writer* w, const void* data, size_t n) {
 static void write_i32(Writer* w, int32_t v)  { write_bytes(w, &v, sizeof v); }
 static void write_u32(Writer* w, uint32_t v) { write_bytes(w, &v, sizeof v); }
 static void write_i64(Writer* w, int64_t v)  { write_bytes(w, &v, sizeof v); }
+// Writes text into a fixed 256-byte block, padded with zeros.
+static void write_fixed_string(Writer* w, const char* s) {
+    char buf[MAX_PATH_LEN];
+    memset(buf, 0, sizeof buf);       // start with all zeros
+ 
+    size_t len = strlen(s);
+    if (len > MAX_PATH_LEN - 1) {
+        len = MAX_PATH_LEN - 1;       // cut it short if too long
+    }
+    memcpy(buf, s, len);              // copy the text in
+    write_bytes(w, buf, sizeof buf);  // write the whole block
+}
  
 /* Walks the whole index once. Counts the terms and postings that are really there and checks nothing is obviously broken. 
 Returns 1 if fine, 0 if not.(We store the real counts, not the counters in the struct, so the file is
@@ -166,6 +178,41 @@ int save_index_binary(const InvertedIndex* idx, const char* filepath) {
     write_i32(&w, term_count);
     write_i32(&w, posting_count);
     write_i64(&w, (int64_t)idx->total_corpus_terms);
+    // Documents: write one record for each document.
+    for (int i = 0; i < idx->total_docs; i++) {
+        const Document* d = &idx->docs[i];
+        write_i32(&w, d->doc_id);
+        write_fixed_string(&w, d->filepath);
+        write_fixed_string(&w, d->title);
+        write_i32(&w, d->total_terms);
+        write_i32(&w, d->unique_terms);
+    }
+ 
+    // Terms: go through every bucket and every term in its chain.
+    for (int b = 0; b < idx->table_size; b++) {
+        for (const TermNode* t = idx->buckets[b]; t != NULL; t = t->next) {
+            int32_t term_len = (int32_t)strlen(t->term);
+ 
+            // Count the postings, so the loader knows how many to read.
+            int32_t n_postings = 0;
+            for (const PostingNode* p = t->postings; p != NULL; p = p->next) {
+                n_postings++;
+            }
+ 
+            // The term: bucket number, length, the word, then its counts.
+            write_i32(&w, b);
+            write_i32(&w, term_len);
+            write_bytes(&w, t->term, (size_t)term_len);
+            write_i32(&w, t->doc_freq);
+            write_i32(&w, n_postings);
+ 
+            // The postings: which document, and how many times.
+            for (const PostingNode* p = t->postings; p != NULL; p = p->next) {
+                write_i32(&w, p->doc_id);
+                write_i32(&w, p->term_freq);
+            }
+        }
+    }
 
     // Footer: the checksum, which is not counted in itself.
     uint32_t sum = w.sum;
