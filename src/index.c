@@ -109,6 +109,18 @@ bool index_add_term(InvertedIndex* idx, const char* term, int doc_id)
 TermNode* index_lookup(const InvertedIndex* idx, const char* term)
 {
     if (idx == NULL || term == NULL || term[0] == '\0') return NULL;
+    if (idx->sorted_terms) {
+        int lo = 0, hi = idx->total_unique_terms;
+        while (lo < hi) {
+            int mid = lo + (hi - lo) / 2;
+            TermNode *node = idx->sorted_terms[mid];
+            int cmp = strcmp(term, node->term);
+            if (!cmp) return node;
+            if (cmp < 0) hi = mid;
+            else lo = mid + 1;
+        }
+        return NULL;
+    }
     unsigned long b = hash_term(term) % (unsigned long)idx->table_size;
     return find_in_chain(idx->buckets[b], term);
 }

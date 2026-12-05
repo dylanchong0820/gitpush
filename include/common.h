@@ -37,6 +37,8 @@ typedef struct TermNode {
 
 /* Master Inverted Index structure */
 typedef struct {
+    TermNode** sorted_terms; /* Optional sorted vocabulary view for binary lookup. */
+    double build_ms;
     TermNode** buckets;
     int table_size;
     int total_unique_terms;

@@ -7,6 +7,8 @@
 #include <stdlib.h>
 
 #include <ctype.h>
+#include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -92,6 +94,7 @@ void display_statistics(const InvertedIndex *idx)
 
 static InvertedIndex *build_index(Document *docs, int count, const StopwordList *stopwords)
 {
+    double start = benchmark_now_ms();
     InvertedIndex *idx = create_index(HASH_TABLE_SIZE, docs, count);
     if (!idx) return NULL;
     for (int i = 0; i < count; ++i) {
@@ -112,6 +115,7 @@ static InvertedIndex *build_index(Document *docs, int count, const StopwordList 
             return NULL;
         }
     }
+    idx->build_ms = benchmark_now_ms() - start;
     return idx;
 }
 
@@ -171,7 +175,12 @@ void run_cli_loop(void)
             break;
         }
         case 4:
-            if (idx) index_print_stats(idx, stdout);
+            if (idx) {
+                index_print_stats(idx, stdout);
+                for (int i = 0; i < idx->total_docs; ++i)
+                    printf("%s: %d terms, %d unique\n", idx->docs[i].filepath,
+                           idx->docs[i].total_terms, idx->docs[i].unique_terms);
+            }
             else display_statistics(&corpus);
             break;
         case 5: {
@@ -198,14 +207,23 @@ void run_cli_loop(void)
             idx = build_index(corpus.docs, corpus.total_docs, stopwords);
             puts(idx ? "Index ready." : "Index build failed.");
             break;
-        case 3:
+        case 3: {
             if (!idx) { puts("Build the index first."); break; }
             if (!prompt_line("Search query: ", input, sizeof input)) break;
+            char limit[32], *end;
+            if (!prompt_line("Number of top results: ", limit, sizeof limit)) break;
+            errno = 0;
+            long k = strtol(limit, &end, 10);
+            if (errno || *end || k <= 0 || k > INT_MAX) {
+                puts("Enter a positive whole number.");
+                break;
+            }
             strcpy(query, input);
             free(results);
-            results = search_index(idx, stopwords, query, 10, &result_count);
+            results = search_index(idx, stopwords, query, (int)k, &result_count);
             display_search_results(results, result_count, idx);
             break;
+        }
         case 6:
             if (!results) { puts("Search for matching documents first."); break; }
             if (!prompt_line("New CSV file: ", input, sizeof input)) break;
