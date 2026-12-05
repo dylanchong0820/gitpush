@@ -4,6 +4,7 @@
 #include "common.h"
 #include "tokenizer.h"
 
+double benchmark_now_ms(void);
 double run_linear_scan_baseline(const InvertedIndex* idx,
                                 const StopwordList* stopwords,
                                 const char* raw_query);

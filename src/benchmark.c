@@ -1,27 +1,258 @@
+#ifndef _WIN32
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include "benchmark.h"
+#include "index.h"
 #include "search.h"
+#include "file_loader.h"
+#include <ctype.h>
+#include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <time.h>
+#endif
 
-void execute_benchmark_suite(const InvertedIndex *idx, const StopwordList *stopwords)
+double benchmark_now_ms(void)
 {
-    const char *queries[] = {"computer", "space science", "graphics"};
-    const int repetitions = 10000;
-    puts("Indexed search benchmark (10000 searches per query)");
-    for (size_t i = 0; i < sizeof queries / sizeof queries[0]; ++i) {
-        int count = 0;
-        clock_t start = clock();
-        for (int j = 0; j < repetitions; ++j) {
-            SearchResult *results = search_index(idx, stopwords, queries[i], 10, &count);
-            free(results);
+#ifdef _WIN32
+    LARGE_INTEGER ticks, frequency;
+    QueryPerformanceFrequency(&frequency);
+    QueryPerformanceCounter(&ticks);
+    return 1000.0 * ticks.QuadPart / frequency.QuadPart;
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
+#endif
+}
+
+/* Read each document once per query. Keep only matches for this query
+   so the common TF-IDF ranker can use their corpus document frequencies. */
+static SearchResult *scan(const InvertedIndex *idx, const StopwordList *sw,
+                          const char *query, int *count)
+{
+    *count = -1;
+    Document *scratch = calloc(idx->total_docs, sizeof *scratch);
+    if (!scratch) return NULL;
+    for (int i = 0; i < idx->total_docs; ++i)
+        scratch[i].doc_id = idx->docs[i].doc_id;
+    InvertedIndex *matches = create_index(1, scratch, idx->total_docs);
+    char *copy = malloc(strlen(query) + 1);
+    int nq = 0;
+    char **terms = NULL;
+    SearchResult *ranked = NULL;
+    if (!copy || !matches) goto done;
+    strcpy(copy, query);
+    normalize_text(copy);
+    terms = tokenize_text(copy, sw, &nq);
+    if (!terms) goto done;
+    for (int d = 0; d < idx->total_docs; ++d) {
+        char *content = read_file_content(idx->docs[d].filepath);
+        normalize_text(content);
+        int nw;
+        char **words = tokenize_text(content, sw, &nw);
+        free(content);
+        if (!words) goto done;
+        bool ok = true;
+        for (int w = 0; ok && w < nw; ++w) {
+            for (int q = 0; q < nq; ++q) {
+                if (strcmp(words[w], terms[q]) == 0) {
+                    if (strlen(words[w]) < MAX_WORD_LEN)
+                        ok = index_add_term(matches, words[w], idx->docs[d].doc_id);
+                    break;
+                }
+            }
         }
-        clock_t end = clock();
-        if (start == (clock_t)-1 || end == (clock_t)-1) {
-            puts("Timer unavailable.");
-            return;
-        }
-        double ms = 1000.0 * (end - start) / CLOCKS_PER_SEC;
-        printf("%s: %d results, %.6f ms/search\n", queries[i], count, ms / repetitions);
+        free_tokens(words, nw);
+        if (!ok) goto done;
     }
+    ranked = search_index(matches, sw, query, idx->total_docs, count);
+done:
+    free(copy);
+    free_tokens(terms, nq);
+    free_index(matches);
+    free(scratch);
+    return ranked;
+}
+
+double run_linear_scan_baseline(const InvertedIndex *idx, const StopwordList *sw,
+                                const char *query)
+{
+    int count;
+    double start = benchmark_now_ms();
+    free(scan(idx, sw, query, &count));
+    return count < 0 ? -1 : benchmark_now_ms() - start;
+}
+
+EvalMetrics evaluate_query_quality(const SearchResult *results, int count,
+                                   const int *ids, int n, int k)
+{
+    EvalMetrics quality = {0};
+    int hits = 0;
+    for (int i = 0; i < count; ++i) {
+        for (int j = 0; j < n; ++j) {
+            if (results[i].doc_id == ids[j]) {
+                if (i < k) ++hits;
+                if (!quality.mrr) quality.mrr = 1.0 / (i + 1);
+                break;
+            }
+        }
+    }
+    if (k > 0) quality.precision_at_k = (double)hits / k;
+    if (n) quality.recall_at_k = (double)hits / n;
+    return quality;
+}
+
+static int compare_terms(const void *a, const void *b)
+{
+    return strcmp((*(TermNode *const *)a)->term, (*(TermNode *const *)b)->term);
+}
+
+static bool read_line(const char *prompt, char *line, int size)
+{
+    fputs(prompt, stdout);
+    fflush(stdout);
+    if (!fgets(line, size, stdin)) return false;
+    if (!strchr(line, '\n') && !feof(stdin)) {
+        int ch;
+        while ((ch = getchar()) != EOF && ch != '\n') {}
+        puts("Input too long. Benchmark stopped.");
+        return false;
+    }
+    line[strcspn(line, "\r\n")] = 0;
+    return true;
+}
+
+static bool read_number(const char *prompt, int *value)
+{
+    char line[64], *end;
+    while (read_line(prompt, line, sizeof line)) {
+        errno = 0;
+        long n = strtol(line, &end, 10);
+        if (end != line && !*end && !errno && n > 0 && n <= INT_MAX) {
+            *value = (int)n;
+            return true;
+        }
+        puts("Enter a positive whole number.");
+    }
+    return false;
+}
+
+static int judgments(int *ids, const InvertedIndex *idx)
+{
+    char line[128];
+    int count = 0;
+    while (read_line("Relevant document ID (blank ends judgments): ", line, sizeof line)) {
+        if (!*line) return count;
+        char *end;
+        errno = 0;
+        long id = strtol(line, &end, 10);
+        if (strncmp(line, "file:", 5) == 0) {
+            id = -1;
+            for (int i = 0; i < idx->total_docs; ++i) {
+                const char *name = strrchr(idx->docs[i].filepath, '/');
+                if (name && strcmp(name + 1, line + 5) == 0) {
+                    id = idx->docs[i].doc_id;
+                    break;
+                }
+            }
+            end = line + strlen(line);
+        }
+        if (errno || *end || id < 0 || id >= idx->total_docs) {
+            puts("Unknown ID.");
+            continue;
+        }
+        int j = 0;
+        while (j < count && ids[j] != id) ++j;
+        if (j == count) ids[count++] = (int)id;
+    }
+    return -1;
+}
+
+void execute_benchmark_suite(const InvertedIndex *idx, const StopwordList *sw)
+{
+    int k, repeats;
+    if (!read_number("Evaluation K: ", &k) ||
+        !read_number("Timing repetitions per query: ", &repeats)) return;
+    index_print_stats(idx, stdout);
+    printf("Load text + tokenize + build index: %.6f ms\n", idx->build_ms);
+    InvertedIndex sorted = *idx;
+    double started = benchmark_now_ms();
+    sorted.sorted_terms = calloc((size_t)idx->total_unique_terms + 1, sizeof(TermNode *));
+    int *ids = malloc((size_t)idx->total_docs * sizeof *ids);
+    if (!ids || !sorted.sorted_terms) {
+        puts("Insufficient memory.");
+        goto done;
+    }
+    size_t payload = (size_t)idx->total_postings * sizeof(PostingNode);
+    int terms = 0;
+    for (int i = 0; i < idx->table_size; ++i) {
+        for (TermNode *t = idx->buckets[i]; t; t = t->next) {
+            sorted.sorted_terms[terms++] = t;
+            payload += sizeof *t + strlen(t->term) + 1;
+        }
+    }
+    qsort(sorted.sorted_terms, terms, sizeof(TermNode *), compare_terms);
+    printf("Sorted vocabulary preparation: %.6f ms\n", benchmark_now_ms() - started);
+    printf("Allocated index payload (excludes allocator overhead and document metadata): %zu bytes\n",
+           sizeof *idx + payload + idx->table_size * sizeof(TermNode *));
+    printf("Binary lookup shares postings and adds %zu bytes for sorted vocabulary pointers.\n",
+           ((size_t)terms + 1) * sizeof(TermNode *));
+    for (int i = 0; i < idx->total_docs; ++i)
+        printf("%d. %s (%s)\n", idx->docs[i].doc_id, idx->docs[i].title, idx->docs[i].filepath);
+
+    const char *names[] = {"Linear scan", "Hash index", "Binary lookup"};
+    double total[3] = {0}, worst[3] = {0}, rr[3] = {0};
+    int queries = 0;
+    char query[1024];
+    while (read_line("Benchmark query (blank finishes): ", query, sizeof query) && *query) {
+        printf("Query %d: %s\n", queries + 1, query);
+        int n = judgments(ids, idx);
+        if (n < 0) break;
+        for (int method = 0; method < 3; ++method) {
+            double elapsed = 0;
+            int count = 0;
+            EvalMetrics quality = {0};
+            for (int r = 0; r < repeats; ++r) {
+                double start = benchmark_now_ms();
+                SearchResult *results = method == 0 ? scan(idx, sw, query, &count)
+                    : search_index(method == 1 ? idx : &sorted, sw, query, idx->total_docs, &count);
+                double ms = benchmark_now_ms() - start;
+                if (count < 0) {
+                    puts("Scan failed. Check that the loaded documents are still readable.");
+                    goto done;
+                }
+                elapsed += ms;
+                if (ms > worst[method]) worst[method] = ms;
+                if (!r) quality = evaluate_query_quality(results, count, ids, n, k);
+                free(results);
+            }
+            total[method] += elapsed;
+            rr[method] += quality.mrr;
+            printf("%s: %d matches, %.6f ms/query, P@%d %.4f, ", names[method], count,
+                   elapsed / repeats, k, quality.precision_at_k);
+            if (n) printf("R@%d %.4f", k, quality.recall_at_k);
+            else printf("R@%d N/A (no relevant documents)", k);
+            printf(", reciprocal rank %.4f\n", quality.mrr);
+        }
+        ++queries;
+    }
+    if (queries) {
+        printf("Queries evaluated: %d\n", queries);
+        double runs = (double)queries * repeats;
+        for (int i = 0; i < 3; ++i) {
+            printf("%s: mean %.6f ms, worst %.6f ms, MRR %.4f, ",
+                   names[i], total[i] / runs, worst[i], rr[i] / queries);
+            if (total[i] > 0) printf("%.2f queries/s\n", 1000 * runs / total[i]);
+            else puts("throughput below timer resolution");
+        }
+    }
+done:
+    free(ids);
+    free(sorted.sorted_terms);
 }
