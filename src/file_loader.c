@@ -91,8 +91,8 @@ Document* load_document_metadata(const char* folder_path, int* out_doc_count) {
         long file_size = ftell(fp);
         fclose(fp);
 
-        if (file_size <= 0) {
-            fprintf(stderr, "Warning: Skipping empty file: %s\n", full_path);
+        if (file_size < 0) {
+            fprintf(stderr, "Warning: Skipping unreadable file: %s\n", full_path);
             continue;
         }
 
@@ -149,7 +149,7 @@ char* read_file_content(const char* filepath) {
     }
 
     long size = ftell(fp);
-    if (size <= 0) {
+    if (size < 0) {
         fclose(fp);
         return NULL;
     }
