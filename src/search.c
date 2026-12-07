@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <ctype.h>
 
 #include "search.h"
 #include "index.h"
@@ -100,39 +101,157 @@ void sort_search_results(SearchResult* results, int count){
     quicksort_range(results, 0, count-1);
 }
 
-//query
-//insert token into sorted array unless already present
-static void insert_unique_sorted(const char** uniq, int* n, const char* token){
-    int pos=0, k;
-    while(pos< *n){
-        int c =strcmp (uniq[pos], token);
-        if(c==0){
-            return; //ignore duplicated query term
-        }
-        if(c>0){
-            break; //insertion point
-        }
-        pos++;
+//query parsing: normal terms plus trailing wildcards such as comput*
+
+//a query split into its normal terms and its wildcard prefixes
+typedef struct {
+    char*  copy;            //working copy of the raw query
+    char** tokens;          //normal terms (lowercase, stopwords removed)
+    int    token_count;
+    char** prefixes;        //wildcard prefixes, lowercase, without the *
+    int    prefix_count;
+    int    ignored_wildcards; //wildcards skipped: prefix too short or too long
+} ParsedQuery;
+
+static void free_parsed_query(ParsedQuery* pq){
+    int i;
+    if (pq==NULL){
+        return;
     }
-    for (k= *n; k>pos; k--){
-        uniq[k]=uniq[k-1];
+    if (pq->tokens!=NULL){
+        free_tokens(pq->tokens, pq->token_count);
     }
-    uniq[pos]=token;
-        (*n)++;
+    for (i=0; i<pq->prefix_count; i++){
+        free(pq->prefixes[i]);
+    }
+    free(pq->prefixes);
+    free(pq->copy);
+    memset(pq, 0, sizeof *pq);
+}
+
+static bool is_word_char(char c){
+    return isalnum((unsigned char)c)!=0;
+}
+
+//a wildcard is a * that is not followed by a letter or digit. The letters and
+//digits just before it are the prefix. Prefixes are cut out of the query so
+//they are not also searched as ordinary terms.
+static bool parse_query(const char* raw, const StopwordList* stopwords, ParsedQuery* pq){
+    size_t qlen, i;
+
+    memset(pq, 0, sizeof *pq);
+    if (raw==NULL){
+        return false;
+    }
+    qlen=strlen(raw);
+    pq->copy=(char*)malloc(qlen+1);
+    pq->prefixes=(char**)calloc(qlen/2+1, sizeof(char*));
+    if (pq->copy==NULL || pq->prefixes==NULL){
+        free_parsed_query(pq);
+        return false;
+    }
+    memcpy(pq->copy, raw, qlen+1);
+
+    for (i=0; i<qlen; i++){
+        size_t s, len, k;
+        if (pq->copy[i]!='*'){
+            continue;
+        }
+        if (i+1<qlen && is_word_char(pq->copy[i+1])){
+            continue; //a*b is not a trailing wildcard
+        }
+        s=i;
+        while (s>0 && is_word_char(pq->copy[s-1])){
+            s--;
+        }
+        len=i-s;
+        if (len==0){
+            continue; //a lone * means nothing
+        }
+        if (len<WILDCARD_MIN_PREFIX || len>=MAX_WORD_LEN){
+            pq->ignored_wildcards++;
+        } else{
+            char* p=(char*)malloc(len+1);
+            if (p==NULL){
+                free_parsed_query(pq);
+                return false;
+            }
+            for (k=0; k<len; k++){
+                p[k]=(char)tolower((unsigned char)pq->copy[s+k]);
+            }
+            p[len]='\0';
+            pq->prefixes[pq->prefix_count++]=p;
+        }
+        for (k=s; k<i; k++){
+            pq->copy[k]=' ';
+        }
+    }
+
+    normalize_text(pq->copy);
+    pq->tokens=tokenize_text(pq->copy, stopwords, &pq->token_count);
+    if (pq->tokens==NULL){
+        free_parsed_query(pq);
+        return false;
+    }
+    return true;
+}
+
+bool search_query_has_ignored_wildcard(const char* raw_query){
+    ParsedQuery pq;
+    bool ignored;
+    if (!parse_query(raw_query, NULL, &pq)){
+        return false;
+    }
+    ignored=pq.ignored_wildcards>0;
+    free_parsed_query(&pq);
+    return ignored;
+}
+
+//adds every vocabulary term that starts with prefix to *list (grows it)
+static bool collect_prefix_terms(const InvertedIndex* idx, const char* prefix,
+                                 const char*** list, int* count, int* cap){
+    size_t plen=strlen(prefix);
+    int b;
+
+    if (idx->buckets==NULL){
+        return true;
+    }
+    for (b=0; b<idx->table_size; b++){
+        const TermNode* n;
+        for (n=idx->buckets[b]; n!=NULL; n=n->next){
+            if (n->term!=NULL && strncmp(n->term, prefix, plen)==0){
+                if (*count>=*cap){
+                    int new_cap=(*cap==0)? 64 : *cap*2;
+                    const char** bigger=(const char**)realloc((void*)*list, (size_t)new_cap*sizeof(const char*));
+                    if (bigger==NULL){
+                        return false;
+                    }
+                    *list=bigger;
+                    *cap=new_cap;
+                }
+                (*list)[(*count)++]=n->term;
+            }
+        }
+    }
+    return true;
+}
+
+static int compare_terms(const void* a, const void* b){
+    return strcmp(*(const char* const*)a, *(const char* const*)b);
 }
 
 //main search function 
 SearchResult* search_index(const InvertedIndex* idx, const StopwordList* stopwords, const char* raw_query, int top_k, int* out_result_count){
-    char* query_copy=NULL;
-    char** tokens=NULL;
+    ParsedQuery pq;
+    const char** expanded=NULL;
     const char** uniq=NULL;
     double* scores= NULL;
     int* matched=NULL;
     SearchResult* results= NULL;
-    int token_count=0, uniq_count=0;
+    int expanded_count=0, expanded_cap=0, uniq_count=0, total_terms;
     int max_id=-1, slots, i, t, match_count=0, out_count;
-    size_t qlen;
 
+    memset(&pq, 0, sizeof pq);
     if (out_result_count==NULL){
         return NULL;
     }
@@ -142,31 +261,47 @@ SearchResult* search_index(const InvertedIndex* idx, const StopwordList* stopwor
         return NULL;
     }
 
-    //normalize and tokenize
-    qlen=strlen(raw_query);
-    query_copy=(char*)malloc(qlen+1);
-    if (query_copy==NULL){
+    //normalize and tokenize (wildcard prefixes are split off first)
+    if (!parse_query(raw_query, stopwords, &pq)){
         return NULL;
     }
-    memcpy(query_copy, raw_query, qlen+1);
-    normalize_text(query_copy);
-    tokens=tokenize_text(query_copy, stopwords, &token_count);
-    if (tokens==NULL || token_count<=0){
+    if (pq.token_count<=0 && pq.prefix_count<=0){
         goto cleanup; 
     }
 
-    //distinct query term in abc order
-    uniq= (const char**)malloc((size_t)token_count*sizeof(const char*));
+    //wildcards: every vocabulary term that starts with the prefix
+    for (i=0; i<pq.prefix_count; i++){
+        if (!collect_prefix_terms(idx, pq.prefixes[i], &expanded, &expanded_count, &expanded_cap)){
+            goto cleanup;
+        }
+    }
+
+    //distinct query terms in abc order
+    total_terms=pq.token_count+expanded_count;
+    uniq= (const char**)malloc((size_t)(total_terms+1)*sizeof(const char*));
     if (uniq==NULL){
         goto cleanup;
     }
-    for (i=0; i<token_count; i++){
-        if (tokens[i]!=NULL && tokens[i][0]!='\0'){
-            insert_unique_sorted(uniq, &uniq_count, tokens[i]);
+    for (i=0; i<pq.token_count; i++){
+        if (pq.tokens[i]!=NULL && pq.tokens[i][0]!='\0'){
+            uniq[uniq_count++]=pq.tokens[i];
         }
+    }
+    for (i=0; i<expanded_count; i++){
+        uniq[uniq_count++]=expanded[i];
     }
     if (uniq_count==0){
         goto cleanup;
+    }
+    qsort((void*)uniq, (size_t)uniq_count, sizeof(const char*), compare_terms);
+    {
+        int w=1; //drop duplicate terms, keep one of each
+        for (i=1; i<uniq_count; i++){
+            if (strcmp(uniq[i], uniq[w-1])!=0){
+                uniq[w++]=uniq[i];
+            }
+        }
+        uniq_count=w;
     }
 
     //accumulate indexedd by doc_id
@@ -245,10 +380,130 @@ SearchResult* search_index(const InvertedIndex* idx, const StopwordList* stopwor
     cleanup:
     free(scores);
     free(matched);
-    free(uniq);
-    if (tokens!= NULL){
-        free_tokens(tokens, token_count);
-    }
-    free(query_copy);
+    free((void*)uniq);
+    free((void*)expanded);
+    free_parsed_query(&pq);
     return results; //null when noting found
+}
+
+//snippets: a short piece of the document around the first query term
+
+//true if the lowercase document word matches a query term or wildcard prefix
+static bool word_matches_query(const ParsedQuery* pq, const StopwordList* stopwords, const char* word){
+    int i;
+    for (i=0; i<pq->token_count; i++){
+        if (strcmp(pq->tokens[i], word)==0){
+            return true;
+        }
+    }
+    for (i=0; i<pq->prefix_count; i++){
+        if (strncmp(word, pq->prefixes[i], strlen(pq->prefixes[i]))==0 && !is_stopword(stopwords, word)){
+            return true;
+        }
+    }
+    return false;
+}
+
+char* build_snippet(const char* text, const StopwordList* stopwords, const char* raw_query){
+    ParsedQuery pq;
+    char* out=NULL;
+    size_t n, i=0, hit_s=0, hit_e=0, from, to, j, o=0, content_start;
+    bool found=false;
+
+    if (text==NULL || raw_query==NULL){
+        return NULL;
+    }
+    if (!parse_query(raw_query, stopwords, &pq)){
+        return NULL;
+    }
+    if (pq.token_count<=0 && pq.prefix_count<=0){
+        goto done;
+    }
+
+    //first document word that matches a query term
+    n=strlen(text);
+    while (i<n && !found){
+        char word[MAX_WORD_LEN];
+        size_t s, len, k;
+        if (!is_word_char(text[i])){
+            i++;
+            continue;
+        }
+        s=i;
+        while (i<n && is_word_char(text[i])){
+            i++;
+        }
+        len=i-s;
+        if (len>=MAX_WORD_LEN){
+            continue; //too long to be in the index
+        }
+        for (k=0; k<len; k++){
+            word[k]=(char)tolower((unsigned char)text[s+k]);
+        }
+        word[len]='\0';
+        if (word_matches_query(&pq, stopwords, word)){
+            found=true;
+            hit_s=s;
+            hit_e=i;
+        }
+    }
+    if (!found){
+        goto done;
+    }
+
+    //window around the hit, moved to word boundaries
+    from=(hit_s>SNIPPET_CONTEXT)? hit_s-SNIPPET_CONTEXT : 0;
+    to=(hit_e+SNIPPET_CONTEXT<n)? hit_e+SNIPPET_CONTEXT : n;
+    while (from>0 && from<hit_s && is_word_char(text[from-1]) && is_word_char(text[from])){
+        from++;
+    }
+    while (to<n && to>hit_e && is_word_char(text[to-1]) && is_word_char(text[to])){
+        to--;
+    }
+
+    out=(char*)malloc((to-from)+16);
+    if (out==NULL){
+        goto done;
+    }
+    if (from>0){
+        memcpy(out+o, "...", 3);
+        o+=3;
+    }
+    content_start=o;
+    for (j=from; j<=to; j++){
+        unsigned char c;
+        if (j==hit_s){
+            out[o++]='[';
+        }
+        if (j==hit_e){
+            out[o++]=']';
+        }
+        if (j==to){
+            break;
+        }
+        c=(unsigned char)text[j];
+        if (c<32 || c==127){ //new lines, tabs and other control characters become one space
+            if (o>content_start && out[o-1]!=' '){
+                out[o++]=' ';
+            }
+        } else if (c==' '){
+            if (o>content_start && out[o-1]!=' '){
+                out[o++]=' ';
+            }
+        } else{
+            out[o++]=(char)c;
+        }
+    }
+    while (o>content_start && out[o-1]==' '){
+        o--;
+    }
+    if (to<n){
+        memcpy(out+o, "...", 3);
+        o+=3;
+    }
+    out[o]='\0';
+
+    done:
+    free_parsed_query(&pq);
+    return out;
 }
