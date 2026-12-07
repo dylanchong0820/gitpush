@@ -11,4 +11,11 @@ SearchResult* search_index(const InvertedIndex* idx,
                            int* out_result_count);
 void sort_search_results(SearchResult* results, int count);
 
+#define WILDCARD_MIN_PREFIX 2
+
+bool search_query_has_ignored_wildcard(const char* raw_query);
+
+#define SNIPPET_CONTEXT 60
+char* build_snippet(const char* text, const StopwordList* stopwords, const char* raw_query);
+
 #endif /* SEARCH_H */

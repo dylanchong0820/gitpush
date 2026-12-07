@@ -129,6 +129,27 @@ void display_search_results(const SearchResult *results, int count, const Invert
     }
 }
 
+/* Same list as display_search_results, plus a snippet under each result:
+   a short piece of the document around the first matching word. */
+void display_search_results_with_snippets(const SearchResult *results, int count,
+                                          const InvertedIndex *idx,
+                                          const StopwordList *stopwords, const char *query)
+{
+    if (!count) puts("No matches.");
+    for (int i = 0; i < count; ++i) {
+        int id = results[i].doc_id;
+        printf("%d. %s (document %d, score %.3f)\n",
+               i + 1, idx->docs[id].title, id, results[i].score);
+        char *text = read_file_content(idx->docs[id].filepath);
+        if (text) {
+            char *snippet = build_snippet(text, stopwords, query);
+            if (snippet) printf("   %s\n", snippet);
+            free(snippet);
+            free(text);
+        }
+    }
+}
+
 void run_cli_loop(void)
 {
     InvertedIndex corpus = {0};
@@ -219,9 +240,11 @@ void run_cli_loop(void)
                 break;
             }
             strcpy(query, input);
+            if (search_query_has_ignored_wildcard(query))
+                puts("Note: a wildcard needs at least 2 letters or digits before the *, so it was ignored.");
             free(results);
             results = search_index(idx, stopwords, query, (int)k, &result_count);
-            display_search_results(results, result_count, idx);
+            display_search_results_with_snippets(results, result_count, idx, stopwords, query);
             break;
         }
         case 6:
