@@ -550,7 +550,7 @@ static void write_csv_text(FILE* f, const char* s) {
     fputc('"', f);
 }
  
-// Adds the search results to the report file (report.csv).
+// Creates a new search results report.
 int export_results_csv(const SearchResult* results,
                        int result_count,
                        const InvertedIndex* idx,
@@ -574,19 +574,15 @@ int export_results_csv(const SearchResult* results,
         }
     }
  
-    // "a" means add to the end, so old searches are kept.
-    FILE* f = fopen(filepath, "a");
+    // Create exclusively so an existing report is preserved.
+    FILE* f = fopen(filepath, "wx");
     if (f == NULL) {
         set_error("csv: cannot open the report file for writing.");
         return -1;
     }
  
-    // A new (empty) file gets the column names first.
-    fseek(f, 0, SEEK_END);
-    if (ftell(f) == 0) {
-        fprintf(f, "query,rank,doc_id,file,title,score,matched_terms\n");
-    }
- 
+    fprintf(f, "query,rank,doc_id,file,title,score,matched_terms\n");
+
     // A search with no results still gets one line.
     if (result_count == 0) {
         write_csv_text(f, query);
@@ -609,6 +605,7 @@ int export_results_csv(const SearchResult* results,
     // Closing can fail too, so check it.
     int write_failed = ferror(f);
     if (fclose(f) != 0 || write_failed) {
+        remove(filepath);
         set_error("csv: writing the report failed.");
         return -1;
     }

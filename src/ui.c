@@ -14,7 +14,8 @@
 
 static const char *const options[] = {
     "Load Documents", "Build Index", "Search", "Statistics",
-    "View Document", "Save Report", "Benchmark", "Exit"
+    "View Document", "Save Search Results", "Benchmark", "Exit",
+    "Save Index", "Load Index", "Save Statistics"
 };
 
 enum { OPTION_COUNT = sizeof options / sizeof options[0] };
@@ -22,10 +23,13 @@ enum { OPTION_COUNT = sizeof options / sizeof options[0] };
 static void show_menu(void)
 {
     puts("\nDocument Search and Information Retrieval");
-    for (int i = 0; i < OPTION_COUNT; ++i) {
-        printf("%d. %s\n", i + 1, options[i]);
-    }
-    printf("Choose an option (1-%d): ", OPTION_COUNT);
+    puts("-----------------------------------------");
+    printf("  1. %-22s  6. %s\n", options[0], options[5]);
+    printf("  2. %-22s  7. %s\n", options[1], options[6]);
+    printf("  3. %-22s  9. %s\n", options[2], options[8]);
+    printf("  4. %-22s 10. %s\n", options[3], options[9]);
+    printf("  5. %-22s 11. %s\n", options[4], options[10]);
+    printf("\n  8. %s\n\nChoose an option (1-%d): ", options[7], OPTION_COUNT);
     fflush(stdout);
 }
 
@@ -43,18 +47,11 @@ static int read_choice(void)
         return 0;
     }
 
-    const char *p = line;
-    while (isspace((unsigned char)*p)) {
-        ++p;
-    }
-    if (*p < '1' || *p > '0' + OPTION_COUNT) {
-        return 0;
-    }
-    int choice = *p++ - '0';
-    while (isspace((unsigned char)*p)) {
-        ++p;
-    }
-    return *p == '\0' ? choice : 0;
+    char *end;
+    long choice = strtol(line, &end, 10);
+    if (end == line || choice < 1 || choice > OPTION_COUNT) return 0;
+    while (isspace((unsigned char)*end)) ++end;
+    return *end == '\0' ? (int)choice : 0;
 }
 
 static int prompt_line(const char *prompt, char *line, int capacity)
@@ -69,7 +66,7 @@ static int prompt_line(const char *prompt, char *line, int capacity)
         return 0;
     }
     line[strcspn(line, "\r\n")] = '\0';
-    return line[0] != '\0';
+    return 1;
 }
 
 void view_document_content(const InvertedIndex *idx, int doc_id)
@@ -89,6 +86,18 @@ void display_statistics(const InvertedIndex *idx)
     if (idx->buckets) {
         printf("Indexed terms: %ld\nUnique terms: %d\n",
                idx->total_corpus_terms, idx->total_unique_terms);
+    }
+}
+
+static void print_index_statistics(const InvertedIndex *idx, FILE *out)
+{
+    fputs("\nIndex statistics\n----------------\n", out);
+    index_print_stats(idx, out);
+    fputs("\nTerms by document\n", out);
+    for (int i = 0; i < idx->total_docs; ++i) {
+        const Document *doc = &idx->docs[i];
+        fprintf(out, "%6d terms  %6d unique  %s\n",
+                doc->total_terms, doc->unique_terms, doc->filepath);
     }
 }
 
@@ -167,12 +176,12 @@ void run_cli_loop(void)
             }
             break;
         }
-        if (choice == OPTION_COUNT) {
+        if (choice == 8) {
             puts("Goodbye.");
             break;
         }
         if (choice == 0) {
-            puts("Invalid input. Enter one menu number from 1 to 8.");
+            printf("Enter a menu number from 1 to %d.\n", OPTION_COUNT);
             continue;
         }
         char input[MAX_PATH_LEN];
@@ -197,10 +206,7 @@ void run_cli_loop(void)
         }
         case 4:
             if (idx) {
-                index_print_stats(idx, stdout);
-                for (int i = 0; i < idx->total_docs; ++i)
-                    printf("%s: %d terms, %d unique\n", idx->docs[i].filepath,
-                           idx->docs[i].total_terms, idx->docs[i].unique_terms);
+                print_index_statistics(idx, stdout);
             }
             else display_statistics(&corpus);
             break;
@@ -229,8 +235,12 @@ void run_cli_loop(void)
             puts(idx ? "Index ready." : "Index build failed.");
             break;
         case 3: {
-            if (!idx) { puts("Build the index first."); break; }
+            if (!idx) { puts("Build or load an index first."); break; }
             if (!prompt_line("Search query: ", input, sizeof input)) break;
+            if (input[strspn(input, " \t\r\n\v\f")] == '\0') {
+                puts("Query cannot be empty.");
+                break;
+            }
             char limit[32], *end;
             if (!prompt_line("Number of top results: ", limit, sizeof limit)) break;
             errno = 0;
@@ -255,9 +265,52 @@ void run_cli_loop(void)
             else
                 puts("Could not create report. Choose a new writable filename.");
             break;
+        case 9:
+            if (!idx) { puts("Build or load an index first."); break; }
+            if (!prompt_line("Save index to (.bin): ", input, sizeof input) || !*input) break;
+            puts(save_index_binary(idx, input) == 0 ? "Index saved." : "Could not save the index.");
+            break;
+        case 10: {
+            if (!prompt_line("Load index from (.bin): ", input, sizeof input) || !*input) break;
+            InvertedIndex *loaded = load_index_binary(input);
+            if (!loaded) {
+                puts("Could not load that index. Check the filename and file format.");
+                break;
+            }
+            free(results);
+            results = NULL;
+            result_count = 0;
+            free_index(idx);
+            free(corpus.docs);
+            idx = loaded;
+            /* The index borrows its document array. The CLI owns it. */
+            corpus.docs = loaded->docs;
+            corpus.total_docs = loaded->total_docs;
+            puts("Index loaded. Ready to search.");
+            display_statistics(idx);
+            break;
+        }
+        case 11: {
+            if (!idx) { puts("Build or load an index first."); break; }
+            if (!prompt_line("New statistics file (.txt): ", input, sizeof input) || !*input) break;
+            FILE *out = fopen(input, "wx");
+            if (!out) {
+                puts("Choose a new filename in a writable folder.");
+                break;
+            }
+            print_index_statistics(idx, out);
+            int failed = ferror(out);
+            if (fclose(out) || failed) {
+                remove(input);
+                puts("Could not finish writing the statistics file.");
+            } else {
+                puts("Statistics saved.");
+            }
+            break;
+        }
         case 7:
             if (idx) execute_benchmark_suite(idx, stopwords);
-            else puts("Build the index first.");
+            else puts("Build or load an index first.");
             break;
         }
     }
