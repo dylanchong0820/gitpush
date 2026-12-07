@@ -624,7 +624,7 @@ int export_statistics_txt(const InvertedIndex* idx, const char* filepath) {
         return -1;
     }
  
-    FILE* f = fopen(filepath, "w");
+    FILE* f = fopen(filepath, "wx");
     if (f == NULL) {
         set_error("stats: cannot open the statistics file for writing.");
         return -1;
@@ -688,6 +688,7 @@ int export_statistics_txt(const InvertedIndex* idx, const char* filepath) {
  
     int write_failed = ferror(f);
     if (fclose(f) != 0 || write_failed) {
+        remove(filepath);
         set_error("stats: writing the statistics file failed.");
         return -1;
     }

@@ -11,6 +11,11 @@
 #include <limits.h>
 #include <stdio.h>
 #include <string.h>
+#ifdef _WIN32
+#include <direct.h>
+#else
+#include <sys/stat.h>
+#endif
 
 static const char *const options[] = {
     "Load Documents", "Build Index", "Search", "Statistics",
@@ -89,16 +94,28 @@ void display_statistics(const InvertedIndex *idx)
     }
 }
 
-static void print_index_statistics(const InvertedIndex *idx, FILE *out)
+static int output_path(char path[MAX_PATH_LEN], const char *stem, const char *ext, bool saving)
 {
-    fputs("\nIndex statistics\n----------------\n", out);
-    index_print_stats(idx, out);
-    fputs("\nTerms by document\n", out);
-    for (int i = 0; i < idx->total_docs; ++i) {
-        const Document *doc = &idx->docs[i];
-        fprintf(out, "%6d terms  %6d unique  %s\n",
-                doc->total_terms, doc->unique_terms, doc->filepath);
+    char name[MAX_PATH_LEN], prompt[96];
+    snprintf(prompt, sizeof prompt, "%s file [output/%s%s]: ", saving ? "Save" : "Load", stem, ext);
+    if (!prompt_line(prompt, name, sizeof name)) return 0;
+    if (!*name) strcpy(name, stem);
+    bool plain = strpbrk(name, "/\\:") == NULL;
+    const char *leaf = name;
+    for (const char *p = name; *p; ++p)
+        if (*p == '/' || *p == '\\') leaf = p + 1;
+    int n = snprintf(path, MAX_PATH_LEN, "%s%s%s", plain ? "output/" : "",
+                     name, strchr(leaf, '.') ? "" : ext);
+    if (n < 0 || n >= MAX_PATH_LEN) { puts("File path too long."); return 0; }
+    if (plain && saving) {
+#ifdef _WIN32
+        int status = _mkdir("output");
+#else
+        int status = mkdir("output", 0777);
+#endif
+        if (status && errno != EEXIST) { puts("Could not create output folder."); return 0; }
     }
+    return 1;
 }
 
 static InvertedIndex *build_index(Document *docs, int count, const StopwordList *stopwords)
@@ -128,13 +145,21 @@ static InvertedIndex *build_index(Document *docs, int count, const StopwordList 
     return idx;
 }
 
+static void print_result(int rank, const SearchResult *result, const Document *doc)
+{
+    const char *name = doc->filepath;
+    for (const char *p = name; *p; ++p)
+        if (*p == '/' || *p == '\\') name = p + 1;
+    printf("%d. %s (document %d, score %.3f, matched terms %d)\n   %s\n",
+           rank, name, result->doc_id, result->score, result->matched_terms_count, doc->title);
+}
+
 void display_search_results(const SearchResult *results, int count, const InvertedIndex *idx)
 {
     if (!count) puts("No matches.");
     for (int i = 0; i < count; ++i) {
         int id = results[i].doc_id;
-        printf("%d. %s (document %d, score %.3f)\n",
-               i + 1, idx->docs[id].title, id, results[i].score);
+        print_result(i + 1, &results[i], &idx->docs[id]);
     }
 }
 
@@ -147,8 +172,7 @@ void display_search_results_with_snippets(const SearchResult *results, int count
     if (!count) puts("No matches.");
     for (int i = 0; i < count; ++i) {
         int id = results[i].doc_id;
-        printf("%d. %s (document %d, score %.3f)\n",
-               i + 1, idx->docs[id].title, id, results[i].score);
+        print_result(i + 1, &results[i], &idx->docs[id]);
         char *text = read_file_content(idx->docs[id].filepath);
         if (text) {
             char *snippet = build_snippet(text, stopwords, query);
@@ -193,6 +217,7 @@ void run_cli_loop(void)
             if (docs) {
                 free(results);
                 results = NULL;
+                query[0] = '\0';
                 free_index(idx);
                 idx = NULL;
                 free(corpus.docs);
@@ -206,7 +231,10 @@ void run_cli_loop(void)
         }
         case 4:
             if (idx) {
-                print_index_statistics(idx, stdout);
+                index_print_stats(idx, stdout);
+                for (int i = 0; i < idx->total_docs; ++i)
+                    printf("%6d terms  %6d unique  %s\n", idx->docs[i].total_terms,
+                           idx->docs[i].unique_terms, idx->docs[i].filepath);
             }
             else display_statistics(&corpus);
             break;
@@ -230,6 +258,7 @@ void run_cli_loop(void)
             if (!corpus.docs) { puts("Load documents first."); break; }
             free(results);
             results = NULL;
+            query[0] = '\0';
             free_index(idx);
             idx = build_index(corpus.docs, corpus.total_docs, stopwords);
             puts(idx ? "Index ready." : "Index build failed.");
@@ -255,23 +284,27 @@ void run_cli_loop(void)
             free(results);
             results = search_index(idx, stopwords, query, (int)k, &result_count);
             display_search_results_with_snippets(results, result_count, idx, stopwords, query);
+            if (result_count > 0 && result_count < k)
+                printf("Only %d document%s matched (%ld requested).\n",
+                       result_count, result_count == 1 ? "" : "s", k);
             break;
         }
         case 6:
-            if (!results) { puts("Search for matching documents first."); break; }
-            if (!prompt_line("New CSV file: ", input, sizeof input)) break;
+            if (!*query) { puts("Run a search first."); break; }
+            if (!output_path(input, "report", ".csv", true)) break;
             if (export_results_csv(results, result_count, idx, query, input) == 0)
-                puts("Report saved.");
+                printf("Report saved to %s.\n", input);
             else
                 puts("Could not create report. Choose a new writable filename.");
             break;
         case 9:
             if (!idx) { puts("Build or load an index first."); break; }
-            if (!prompt_line("Save index to (.bin): ", input, sizeof input) || !*input) break;
-            puts(save_index_binary(idx, input) == 0 ? "Index saved." : "Could not save the index.");
+            if (!output_path(input, "index", ".bin", true)) break;
+            if (save_index_binary(idx, input) == 0) printf("Index saved to %s.\n", input);
+            else puts("Could not save the index.");
             break;
         case 10: {
-            if (!prompt_line("Load index from (.bin): ", input, sizeof input) || !*input) break;
+            if (!output_path(input, "index", ".bin", false)) break;
             InvertedIndex *loaded = load_index_binary(input);
             if (!loaded) {
                 puts("Could not load that index. Check the filename and file format.");
@@ -280,6 +313,7 @@ void run_cli_loop(void)
             free(results);
             results = NULL;
             result_count = 0;
+            query[0] = '\0';
             free_index(idx);
             free(corpus.docs);
             idx = loaded;
@@ -292,20 +326,9 @@ void run_cli_loop(void)
         }
         case 11: {
             if (!idx) { puts("Build or load an index first."); break; }
-            if (!prompt_line("New statistics file (.txt): ", input, sizeof input) || !*input) break;
-            FILE *out = fopen(input, "wx");
-            if (!out) {
-                puts("Choose a new filename in a writable folder.");
-                break;
-            }
-            print_index_statistics(idx, out);
-            int failed = ferror(out);
-            if (fclose(out) || failed) {
-                remove(input);
-                puts("Could not finish writing the statistics file.");
-            } else {
-                puts("Statistics saved.");
-            }
+            if (!output_path(input, "report", ".txt", true)) break;
+            if (export_statistics_txt(idx, input) == 0) printf("Statistics saved to %s.\n", input);
+            else puts("Could not save statistics. Choose a new writable filename.");
             break;
         }
         case 7:

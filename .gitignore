@@ -4,4 +4,5 @@ search_engine
 test_runner
 output/*.bin
 output/*.csv
+output/*.txt
 data/*.txt
