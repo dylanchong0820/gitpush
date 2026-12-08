@@ -11,4 +11,10 @@ int export_results_csv(const SearchResult* results,
                        const char* query,
                        const char* filepath);
 
+int export_statistics_txt(const InvertedIndex* idx, const char* filepath);
+int export_report_txt(const InvertedIndex* idx,
+                      const SearchResult* results,
+                      int result_count,
+                      const char* query,
+                      const char* filepath);                       
 #endif /* PERSISTENCE_H */
