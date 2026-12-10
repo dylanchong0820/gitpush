@@ -18,7 +18,6 @@
 #define SNIPPET_CONTEXT 60
 #endif 
 
-
 //sorting
 //higher score first (if equal score, then smaller doc_id first)
 static int ranks_before(const SearchResult* a, const SearchResult* b){
