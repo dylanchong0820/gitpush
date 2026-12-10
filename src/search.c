@@ -11,6 +11,13 @@
 
 #define INSERTION_SORT_CUTOFF 16
 
+#ifndef WILDCARD_MIN_PREFIX
+#define WILDCARD_MIN_PREFIX 2
+#endif
+#ifndef SNIPPET_CONTEXT
+#define SNIPPET_CONTEXT 60
+#endif 
+
 
 //sorting
 //higher score first (if equal score, then smaller doc_id first)
@@ -118,14 +125,14 @@ static void free_parsed_query(ParsedQuery* pq){
     if (pq==NULL){
         return;
     }
-    if (pq->tokens!=NULL){
-        free_tokens(pq->tokens, pq->token_count);
+    if ((*pq).tokens!=NULL){
+        free_tokens((*pq).tokens, (*pq).token_count);
     }
-    for (i=0; i<pq->prefix_count; i++){
-        free(pq->prefixes[i]);
+    for (i=0; i<(*pq).prefix_count; i++){
+        free((*pq).prefixes[i]);
     }
-    free(pq->prefixes);
-    free(pq->copy);
+    free((*pq).prefixes);
+    free((*pq).copy);
     memset(pq, 0, sizeof *pq);
 }
 
@@ -144,24 +151,24 @@ static bool parse_query(const char* raw, const StopwordList* stopwords, ParsedQu
         return false;
     }
     qlen=strlen(raw);
-    pq->copy=(char*)malloc(qlen+1);
-    pq->prefixes=(char**)calloc(qlen/2+1, sizeof(char*));
-    if (pq->copy==NULL || pq->prefixes==NULL){
+    (*pq).copy=(char*)malloc(qlen+1);
+    (*pq).prefixes=(char**)calloc(qlen/2+1, sizeof(char*));
+    if ((*pq).copy==NULL || (*pq).prefixes==NULL){
         free_parsed_query(pq);
         return false;
     }
-    memcpy(pq->copy, raw, qlen+1);
+    memcpy((*pq).copy, raw, qlen+1);
 
     for (i=0; i<qlen; i++){
         size_t s, len, k;
-        if (pq->copy[i]!='*'){
+        if ((*pq).copy[i]!='*'){
             continue;
         }
-        if (i+1<qlen && is_word_char(pq->copy[i+1])){
+        if (i+1<qlen && is_word_char((*pq).copy[i+1])){
             continue; //a*b is not a trailing wildcard
         }
         s=i;
-        while (s>0 && is_word_char(pq->copy[s-1])){
+        while (s>0 && is_word_char((*pq).copy[s-1])){
             s--;
         }
         len=i-s;
@@ -169,7 +176,7 @@ static bool parse_query(const char* raw, const StopwordList* stopwords, ParsedQu
             continue; //a lone * means nothing
         }
         if (len<WILDCARD_MIN_PREFIX || len>=MAX_WORD_LEN){
-            pq->ignored_wildcards++;
+            (*pq).ignored_wildcards++;
         } else{
             char* p=(char*)malloc(len+1);
             if (p==NULL){
@@ -177,19 +184,19 @@ static bool parse_query(const char* raw, const StopwordList* stopwords, ParsedQu
                 return false;
             }
             for (k=0; k<len; k++){
-                p[k]=(char)tolower((unsigned char)pq->copy[s+k]);
+                p[k]=(char)tolower((unsigned char)(*pq).copy[s+k]);
             }
             p[len]='\0';
-            pq->prefixes[pq->prefix_count++]=p;
+            (*pq).prefixes[(*pq).prefix_count++]=p;
         }
         for (k=s; k<i; k++){
-            pq->copy[k]=' ';
+            (*pq).copy[k]=' ';
         }
     }
 
-    normalize_text(pq->copy);
-    pq->tokens=tokenize_text(pq->copy, stopwords, &pq->token_count);
-    if (pq->tokens==NULL){
+    normalize_text((*pq).copy);
+    (*pq).tokens=tokenize_text((*pq).copy, stopwords, &(*pq).token_count);
+    if ((*pq).tokens==NULL){
         free_parsed_query(pq);
         return false;
     }
@@ -213,13 +220,13 @@ static bool collect_prefix_terms(const InvertedIndex* idx, const char* prefix,
     size_t plen=strlen(prefix);
     int b;
 
-    if (idx->buckets==NULL){
+    if ((*idx).buckets==NULL){
         return true;
     }
-    for (b=0; b<idx->table_size; b++){
+    for (b=0; b<(*idx).table_size; b++){
         const TermNode* n;
-        for (n=idx->buckets[b]; n!=NULL; n=n->next){
-            if (n->term!=NULL && strncmp(n->term, prefix, plen)==0){
+        for (n=(*idx).buckets[b]; n!=NULL; n=(*n).next){
+            if ((*n).term!=NULL && strncmp((*n).term, prefix, plen)==0){
                 if (*count>=*cap){
                     int new_cap=(*cap==0)? 64 : *cap*2;
                     const char** bigger=(const char**)realloc((void*)*list, (size_t)new_cap*sizeof(const char*));
@@ -229,7 +236,7 @@ static bool collect_prefix_terms(const InvertedIndex* idx, const char* prefix,
                     *list=bigger;
                     *cap=new_cap;
                 }
-                (*list)[(*count)++]=n->term;
+                (*list)[(*count)++]=(*n).term;
             }
         }
     }
@@ -391,13 +398,13 @@ SearchResult* search_index(const InvertedIndex* idx, const StopwordList* stopwor
 //true if the lowercase document word matches a query term or wildcard prefix
 static bool word_matches_query(const ParsedQuery* pq, const StopwordList* stopwords, const char* word){
     int i;
-    for (i=0; i<pq->token_count; i++){
-        if (strcmp(pq->tokens[i], word)==0){
+    for (i=0; i<(*pq).token_count; i++){
+        if (strcmp((*pq).tokens[i], word)==0){
             return true;
         }
     }
-    for (i=0; i<pq->prefix_count; i++){
-        if (strncmp(word, pq->prefixes[i], strlen(pq->prefixes[i]))==0 && !is_stopword(stopwords, word)){
+    for (i=0; i<(*pq).prefix_count; i++){
+        if (strncmp(word, (*pq).prefixes[i], strlen((*pq).prefixes[i]))==0 && !is_stopword(stopwords, word)){
             return true;
         }
     }
