@@ -7,7 +7,10 @@
 #include <string.h>
 /* fixed-size integer types, so the file looks the same on every computer */
 #include <stdint.h>
+#include <time.h>
+#include <ctype.h>
 #include "persistence.h"
+#include "index.h"
 
 /* identify our file: name tag, version number, and a byte-order test value */
 #define FILE_MAGIC        "SIDX"
@@ -550,6 +553,47 @@ static void write_csv_text(FILE* f, const char* s) {
     fputc('"', f);
 }
  
+// Writes the query words that this document matched, e.g. "renewable, energy".
+// It splits the query into words, makes them lowercase, and keeps each word
+// that has this document in its posting list. (Words with * are skipped.)
+static void write_matched_terms(FILE* f, const InvertedIndex* idx,
+                                const char* query, int doc_id, const char* sep) {
+    char word[MAX_WORD_LEN + 1];
+    int len = 0;
+    int shown = 0;
+
+    for (const char* c = query; ; c++) {
+        if (*c != '\0' && isalnum((unsigned char)*c)) {
+            if (len < MAX_WORD_LEN) {
+                word[len++] = (char)tolower((unsigned char)*c);
+            }
+            continue;
+        }
+
+        // The word ended: check it against the index.
+        if (len > 0) {
+            word[len] = '\0';
+            int star = (*c == '*');                 // a prefix search word: skip it
+            TermNode* t = star ? NULL : index_lookup(idx, word);
+            if (t != NULL) {
+                for (const PostingNode* p = t->postings; p != NULL; p = p->next) {
+                    if (p->doc_id == doc_id) {
+                        fprintf(f, "%s%s", shown ? sep : "", word);
+                        shown++;
+                        break;
+                    }
+                }
+            }
+            len = 0;
+        }
+        if (*c == '\0') break;
+    }
+
+    if (shown == 0) {
+        fprintf(f, "-");
+    }
+}
+
 // Creates a new search results report.
 int export_results_csv(const SearchResult* results,
                        int result_count,
@@ -557,14 +601,14 @@ int export_results_csv(const SearchResult* results,
                        const char* query,
                        const char* filepath) {
     set_error("");
- 
+
     // Stop early if something we need is missing.
     if (idx == NULL || query == NULL || filepath == NULL || result_count < 0 ||
         (result_count > 0 && results == NULL)) {
         set_error("csv: missing results, index, query or file path.");
         return -1;
     }
- 
+
     // Check every result BEFORE opening the file, so a bad result
     // never leaves a half-written report behind.
     for (int i = 0; i < result_count; i++) {
@@ -573,35 +617,37 @@ int export_results_csv(const SearchResult* results,
             return -1;
         }
     }
- 
+
     // Create exclusively so an existing report is preserved.
     FILE* f = fopen(filepath, "wx");
     if (f == NULL) {
         set_error("csv: cannot open the report file for writing.");
         return -1;
     }
- 
-    fprintf(f, "query,rank,doc_id,file,title,score,matched_terms\n");
+
+    fprintf(f, "query,rank,doc_id,file,title,score,matched_count,matched_terms\n");
 
     // A search with no results still gets one line.
     if (result_count == 0) {
         write_csv_text(f, query);
-        fprintf(f, ",,,\"\",\"(no matching documents)\",0.0000,0\n");
+        fprintf(f, ",,,\"\",\"(no matching documents)\",0.0000,0,\"\"\n");
     }
- 
+
     // One line per result.
     for (int i = 0; i < result_count; i++) {
         const SearchResult* r = &results[i];
         const Document* d = &idx->docs[r->doc_id];
- 
+
         write_csv_text(f, query);
         fprintf(f, ",%d,%d,", i + 1, r->doc_id);
         write_csv_text(f, d->filepath);
         fputc(',', f);
         write_csv_text(f, d->title);
-        fprintf(f, ",%.4f,%d\n", r->score, r->matched_terms_count);
+        fprintf(f, ",%.4f,%d,\"", r->score, r->matched_terms_count);
+        write_matched_terms(f, idx, query, r->doc_id, "; ");
+        fprintf(f, "\"\n");
     }
- 
+
     // Closing can fail too, so check it.
     int write_failed = ferror(f);
     if (fclose(f) != 0 || write_failed) {
@@ -614,22 +660,8 @@ int export_results_csv(const SearchResult* results,
  
 #define TOP_TERMS 10    // how many of the most common words to list
  
-// Writes the collection and index statistics to a text file.
-int export_statistics_txt(const InvertedIndex* idx, const char* filepath) {
-    set_error("");
- 
-    if (idx == NULL || filepath == NULL || idx->buckets == NULL ||
-        idx->total_docs < 0 || (idx->total_docs > 0 && idx->docs == NULL)) {
-        set_error("stats: no valid index or file path was given.");
-        return -1;
-    }
- 
-    FILE* f = fopen(filepath, "wx");
-    if (f == NULL) {
-        set_error("stats: cannot open the statistics file for writing.");
-        return -1;
-    }
- 
+// Writes the statistics sections (used by the statistics file and by the report).
+static void write_statistics_sections(FILE* f, const InvertedIndex* idx) {
     // Averages (careful not to divide by zero).
     double avg_postings = 0.0;
     if (idx->total_unique_terms > 0) {
@@ -639,7 +671,7 @@ int export_statistics_txt(const InvertedIndex* idx, const char* filepath) {
     if (idx->total_docs > 0) {
         avg_doc_terms = (double)idx->total_corpus_terms / idx->total_docs;
     }
- 
+
     fprintf(f, "=== Collection and index statistics ===\n");
     fprintf(f, "Documents:                 %d\n", idx->total_docs);
     fprintf(f, "Total terms (filtered):    %ld\n", idx->total_corpus_terms);
@@ -648,19 +680,19 @@ int export_statistics_txt(const InvertedIndex* idx, const char* filepath) {
     fprintf(f, "Hash table buckets:        %d\n", idx->table_size);
     fprintf(f, "Average postings per term: %.2f\n", avg_postings);
     fprintf(f, "Average terms per doc:     %.2f\n", avg_doc_terms);
- 
+
     // Find the TOP_TERMS words that appear in the most documents.
     // 'top' is kept sorted from biggest doc_freq to smallest.
     const TermNode* top[TOP_TERMS];
     int top_count = 0;
- 
+
     for (int b = 0; b < idx->table_size; b++) {
         for (const TermNode* t = idx->buckets[b]; t != NULL; t = t->next) {
             // The list is full and this word is not good enough to get in.
             if (top_count == TOP_TERMS && t->doc_freq <= top[top_count - 1]->doc_freq) {
                 continue;
             }
- 
+
             // Find where it belongs, shifting smaller ones down.
             int pos = (top_count < TOP_TERMS) ? top_count : TOP_TERMS - 1;
             while (pos > 0 && top[pos - 1]->doc_freq < t->doc_freq) {
@@ -671,12 +703,12 @@ int export_statistics_txt(const InvertedIndex* idx, const char* filepath) {
             if (top_count < TOP_TERMS) top_count++;
         }
     }
- 
+
     fprintf(f, "\n=== Top %d terms by document frequency ===\n", TOP_TERMS);
     for (int i = 0; i < top_count; i++) {
         fprintf(f, "%2d. %-20s in %d documents\n", i + 1, top[i]->term, top[i]->doc_freq);
     }
- 
+
     // One line for every document.
     fprintf(f, "\n=== Per-document statistics ===\n");
     fprintf(f, "%-6s %-12s %-12s %s\n", "ID", "Total terms", "Unique terms", "File (title)");
@@ -685,11 +717,112 @@ int export_statistics_txt(const InvertedIndex* idx, const char* filepath) {
         fprintf(f, "%-6d %-12d %-12d %s (%s)\n",
                 d->doc_id, d->total_terms, d->unique_terms, d->filepath, d->title);
     }
- 
+}
+
+// Writes the collection and index statistics to a text file.
+int export_statistics_txt(const InvertedIndex* idx, const char* filepath) {
+    set_error("");
+
+    if (idx == NULL || filepath == NULL || idx->buckets == NULL ||
+        idx->total_docs < 0 || (idx->total_docs > 0 && idx->docs == NULL)) {
+        set_error("stats: no valid index or file path was given.");
+        return -1;
+    }
+
+    FILE* f = fopen(filepath, "wx");
+    if (f == NULL) {
+        set_error("stats: cannot open the statistics file for writing.");
+        return -1;
+    }
+
+    write_statistics_sections(f, idx);
+
     int write_failed = ferror(f);
     if (fclose(f) != 0 || write_failed) {
         remove(filepath);
         set_error("stats: writing the statistics file failed.");
+        return -1;
+    }
+    return 0;
+}
+
+// Writes one readable report: when and what was searched, the ranked
+// results, then the collection and index statistics.
+int export_report_txt(const InvertedIndex* idx,
+                      const SearchResult* results,
+                      int result_count,
+                      const char* query,
+                      const char* filepath) {
+    set_error("");
+
+    // Stop early if something we need is missing.
+    if (idx == NULL || idx->buckets == NULL || query == NULL || filepath == NULL ||
+        result_count < 0 || (result_count > 0 && results == NULL) ||
+        idx->total_docs < 0 || (idx->total_docs > 0 && idx->docs == NULL)) {
+        set_error("report: missing index, results, query or file path.");
+        return -1;
+    }
+
+    // Check every result BEFORE opening the file.
+    for (int i = 0; i < result_count; i++) {
+        if (results[i].doc_id < 0 || results[i].doc_id >= idx->total_docs) {
+            set_error("report: a result refers to a document that does not exist.");
+            return -1;
+        }
+    }
+
+    // "wx" creates a new file and never overwrites an old report.
+    FILE* f = fopen(filepath, "wx");
+    if (f == NULL) {
+        set_error("report: cannot create the report file (does it already exist?).");
+        return -1;
+    }
+
+    // Date and time of the report.
+    char when[32] = "unknown";
+    time_t now = time(NULL);
+    struct tm* local = localtime(&now);
+    if (local != NULL) {
+        strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S", local);
+    }
+
+    fprintf(f, "==============================================================\n");
+    fprintf(f, "  DOCUMENT SEARCH ENGINE - SEARCH REPORT\n");
+    fprintf(f, "==============================================================\n");
+    fprintf(f, "Date and time:  %s\n", when);
+    fprintf(f, "Query:          %s\n", query);
+    fprintf(f, "Results found:  %d\n\n", result_count);
+
+    // Ranked results as an aligned table.
+    fprintf(f, "Top %d results:\n", result_count);
+    if (result_count == 0) {
+        fprintf(f, "(no matching documents)\n");
+    } else {
+        // Make the File column as wide as the longest path in the results.
+        int file_w = 4;
+        for (int i = 0; i < result_count; i++) {
+            int path_len = (int)strlen(idx->docs[results[i].doc_id].filepath);
+            if (path_len > file_w) file_w = path_len;
+        }
+
+        fprintf(f, "%-5s %-*s %-8s %s\n", "Rank", file_w, "File", "Score", "Matched Terms");
+        for (int i = 0; i < result_count; i++) {
+            const Document* d = &idx->docs[results[i].doc_id];
+            fprintf(f, "%-5d %-*s %-8.2f ", i + 1, file_w, d->filepath, results[i].score);
+            write_matched_terms(f, idx, query, results[i].doc_id, ", ");
+            fprintf(f, "\n");
+        }
+    }
+    fprintf(f, "\n");
+
+    // Same statistics as the statistics file.
+    write_statistics_sections(f, idx);
+
+    // Closing can fail too, so check it.
+    int write_failed = ferror(f);
+    if (fclose(f) != 0 || write_failed) {
+        remove(filepath);
+        set_error("report: writing the report failed.");
         return -1;
     }
     return 0;
