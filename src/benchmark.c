@@ -114,15 +114,15 @@ static int compare_terms(const void *a, const void *b)
     return strcmp((*(TermNode *const *)a)->term, (*(TermNode *const *)b)->term);
 }
 
-static bool read_line(const char *prompt, char *line, int size)
+static bool read_line(FILE *input, FILE *out, const char *prompt, char *line, int size)
 {
-    fputs(prompt, stdout);
-    fflush(stdout);
-    if (!fgets(line, size, stdin)) return false;
-    if (!strchr(line, '\n') && !feof(stdin)) {
+    fputs(prompt, out);
+    fflush(out);
+    if (!fgets(line, size, input)) return false;
+    if (!strchr(line, '\n') && !feof(input)) {
         int ch;
-        while ((ch = getchar()) != EOF && ch != '\n') {}
-        puts("Input too long. Benchmark stopped.");
+        while ((ch = fgetc(input)) != EOF && ch != '\n') {}
+        fprintf(out, "%s\n", "Input too long. Benchmark stopped.");
         return false;
     }
     line[strcspn(line, "\r\n")] = 0;
@@ -134,26 +134,26 @@ static bool read_line(const char *prompt, char *line, int size)
     return true;
 }
 
-static bool read_number(const char *prompt, int *value)
+static bool read_number(FILE *input, FILE *out, const char *prompt, int *value)
 {
     char line[64], *end;
-    while (read_line(prompt, line, sizeof line)) {
+    while (read_line(input, out, prompt, line, sizeof line)) {
         errno = 0;
         long n = strtol(line, &end, 10);
         if (end != line && !*end && !errno && n > 0 && n <= INT_MAX) {
             *value = (int)n;
             return true;
         }
-        puts("Enter a positive whole number.");
+        fprintf(out, "%s\n", "Enter a positive whole number.");
     }
     return false;
 }
 
-static int judgments(int *ids, const InvertedIndex *idx)
+static int judgments(FILE *input, FILE *out, int *ids, const InvertedIndex *idx)
 {
     char line[128];
     int count = 0;
-    while (read_line("Relevant document ID or file:name (Enter to finish): ", line, sizeof line)) {
+    while (read_line(input, out, "Relevant document ID or file:name (Enter to finish): ", line, sizeof line)) {
         if (!*line) return count;
         char *end;
         errno = 0;
@@ -172,7 +172,7 @@ static int judgments(int *ids, const InvertedIndex *idx)
             end = line + strlen(line);
         }
         if (errno || *end || id < 0 || id >= idx->total_docs) {
-            puts("Unknown ID.");
+            fprintf(out, "%s\n", "Unknown ID.");
             continue;
         }
         int j = 0;
@@ -182,22 +182,22 @@ static int judgments(int *ids, const InvertedIndex *idx)
     return -1;
 }
 
-void execute_benchmark_suite(const InvertedIndex *idx, const StopwordList *sw)
+void benchmark_session(const InvertedIndex *idx, const StopwordList *sw, FILE *input, FILE *out)
 {
     int k, repeats;
-    puts("\nSearch benchmark\n----------------");
-    puts("Each query runs against linear scan, hash index, and binary lookup.");
-    if (!read_number("How many top results should count toward precision and recall? ", &k) ||
-        !read_number("Timing repetitions per query: ", &repeats)) return;
-    index_print_stats(idx, stdout);
-    if (idx->build_ms > 0) printf("Load text + tokenize + build index: %.6f ms\n", idx->build_ms);
-    else puts("Index build time unavailable.");
+    fprintf(out, "%s\n", "\nSearch benchmark\n----------------");
+    fprintf(out, "%s\n", "Each query runs against linear scan, hash index, and binary lookup.");
+    if (!read_number(input, out, "How many top results should count toward precision and recall? ", &k) ||
+        !read_number(input, out, "Timing repetitions per query: ", &repeats)) return;
+    index_print_stats(idx, out);
+    if (idx->build_ms > 0) fprintf(out, "Load text + tokenize + build index: %.6f ms\n", idx->build_ms);
+    else fprintf(out, "%s\n", "Index build time unavailable.");
     InvertedIndex sorted = *idx;
     double started = benchmark_now_ms();
     sorted.sorted_terms = calloc((size_t)idx->total_unique_terms + 1, sizeof(TermNode *));
     int *ids = malloc((size_t)idx->total_docs * sizeof *ids);
     if (!ids || !sorted.sorted_terms) {
-        puts("Insufficient memory.");
+        fprintf(out, "%s\n", "Insufficient memory.");
         goto done;
     }
     size_t payload = (size_t)idx->total_postings * sizeof(PostingNode);
@@ -209,22 +209,22 @@ void execute_benchmark_suite(const InvertedIndex *idx, const StopwordList *sw)
         }
     }
     qsort(sorted.sorted_terms, terms, sizeof(TermNode *), compare_terms);
-    printf("Sorted vocabulary preparation: %.6f ms\n", benchmark_now_ms() - started);
-    printf("Allocated index payload (excludes allocator overhead and document metadata): %zu bytes\n",
+    fprintf(out, "Sorted vocabulary preparation: %.6f ms\n", benchmark_now_ms() - started);
+    fprintf(out, "Allocated index payload (excludes allocator overhead and document metadata): %zu bytes\n",
            sizeof *idx + payload + idx->table_size * sizeof(TermNode *));
-    printf("Binary lookup shares postings and adds %zu bytes for sorted vocabulary pointers.\n",
+    fprintf(out, "Binary lookup shares postings and adds %zu bytes for sorted vocabulary pointers.\n",
            ((size_t)terms + 1) * sizeof(TermNode *));
-    puts("\nDocuments for relevance judgments");
+    fprintf(out, "%s\n", "\nDocuments for relevance judgments");
     for (int i = 0; i < idx->total_docs; ++i)
-        printf("%d. %s (%s)\n", idx->docs[i].doc_id, idx->docs[i].title, idx->docs[i].filepath);
+        fprintf(out, "%d. %s (%s)\n", idx->docs[i].doc_id, idx->docs[i].title, idx->docs[i].filepath);
 
     const char *names[] = {"Linear scan", "Hash index", "Binary lookup"};
     double total[3] = {0}, worst[3] = {0}, rr[3] = {0};
     int queries = 0;
     char query[1024];
-    while (read_line("\nBenchmark query (Enter to finish): ", query, sizeof query) && *query) {
-        printf("Query %d: %s\n", queries + 1, query);
-        int n = judgments(ids, idx);
+    while (read_line(input, out, "\nBenchmark query (Enter to finish): ", query, sizeof query) && *query) {
+        fprintf(out, "Query %d: %s\n", queries + 1, query);
+        int n = judgments(input, out, ids, idx);
         if (n < 0) break;
         for (int method = 0; method < 3; ++method) {
             double elapsed = 0;
@@ -236,7 +236,7 @@ void execute_benchmark_suite(const InvertedIndex *idx, const StopwordList *sw)
                     : search_index(method == 1 ? idx : &sorted, sw, query, idx->total_docs, &count);
                 double ms = benchmark_now_ms() - start;
                 if (count < 0) {
-                    puts("Scan failed. Check that the loaded documents are still readable.");
+                    fprintf(out, "%s\n", "Scan failed. Check that the loaded documents are still readable.");
                     goto done;
                 }
                 elapsed += ms;
@@ -246,28 +246,33 @@ void execute_benchmark_suite(const InvertedIndex *idx, const StopwordList *sw)
             }
             total[method] += elapsed;
             rr[method] += quality.mrr;
-            printf("%s: %d matches, %.6f ms/query, P@%d %.4f, ", names[method], count,
+            fprintf(out, "%s: %d matches, %.6f ms/query, P@%d %.4f, ", names[method], count,
                    elapsed / repeats, k, quality.precision_at_k);
-            if (n) printf("R@%d %.4f", k, quality.recall_at_k);
-            else printf("R@%d N/A (no relevant documents)", k);
-            printf(", reciprocal rank %.4f\n", quality.mrr);
+            if (n) fprintf(out, "R@%d %.4f", k, quality.recall_at_k);
+            else fprintf(out, "R@%d N/A (no relevant documents)", k);
+            fprintf(out, ", reciprocal rank %.4f\n", quality.mrr);
         }
         ++queries;
     }
     if (queries) {
-        puts("\nBenchmark summary\n-----------------");
-        printf("Queries evaluated: %d\n", queries);
+        fprintf(out, "%s\n", "\nBenchmark summary\n-----------------");
+        fprintf(out, "Queries evaluated: %d\n", queries);
         double runs = (double)queries * repeats;
         for (int i = 0; i < 3; ++i) {
-            printf("%s: mean %.6f ms, worst %.6f ms, MRR %.4f, ",
+            fprintf(out, "%s: mean %.6f ms, worst %.6f ms, MRR %.4f, ",
                    names[i], total[i] / runs, worst[i], rr[i] / queries);
-            if (total[i] > 0) printf("%.2f queries/s\n", 1000 * runs / total[i]);
-            else puts("throughput below timer resolution");
+            if (total[i] > 0) fprintf(out, "%.2f queries/s\n", 1000 * runs / total[i]);
+            else fprintf(out, "%s\n", "throughput below timer resolution");
         }
     } else {
-        puts("No queries evaluated.");
+        fprintf(out, "%s\n", "No queries evaluated.");
     }
 done:
     free(ids);
     free(sorted.sorted_terms);
+}
+
+void execute_benchmark_suite(const InvertedIndex *idx, const StopwordList *sw)
+{
+    benchmark_session(idx, sw, stdin, stdout);
 }
