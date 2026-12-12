@@ -1,6 +1,6 @@
 # COMP1028 Document Search & Information Retrieval System in C
 Group **Git Push** — COMP1028 Group Coursework (Autumn 2026).
-A command-line search engine in standard C (C11). It builds an inverted index, ranks results with TF-IDF and compares three search methods.
+A search engine in standard C (C11) with a console menu and an optional GTK4 GUI. It builds an inverted index, ranks results with TF-IDF and compares three search methods.
 
 ## Build & Run
 Requires `gcc` and `make` (macOS, Linux, or Windows with MinGW).
@@ -9,6 +9,22 @@ make
 ./search_engine
 ```
 Run it from the project folder so that `stopwords.txt` is found. `make clean` removes build files.
+
+## Optional GUI (GTK4)
+The GUI is an optional advanced feature (GTK use approved by the module convenor). GTK4 is only used for the window; loading, indexing, search, ranking and the benchmark are the same C code the console program uses. The console program above does not need GTK.
+
+Install GTK4 once:
+- **macOS** (Homebrew): `brew install gtk4 pkg-config`
+- **Windows** (MSYS2, UCRT64 shell): `pacman -S mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-gtk4 mingw-w64-ucrt-x86_64-pkgconf make`
+- **Linux** (Debian/Ubuntu): `sudo apt install libgtk-4-dev pkg-config`
+
+Then build and run from the project folder:
+```bash
+make gui
+./search_gui.exe              # choose a folder with Load Documents
+./search_gui.exe stage1_data  # or load and index a folder straight away
+```
+The window has Load Documents / Build Index, Load Index / Save Index, Search with a top-results limit, View Document, Statistics, Save Search Results / Save Statistics, and a Benchmark panel (K, repetitions and relevant document IDs).
 
 ## Menu
 | Option | What it does |
@@ -75,4 +91,4 @@ stopwords.txt
 | Dylan | Inverted index (hash table) |
 | Yi-Qin | Search, wildcards, snippets |
 | Heroshan | Index persistence (save/load) |
-| Santosh | User interface, benchmark, CSV export |
+| Santosh | Console menu, GTK GUI, benchmark, CSV export |
