@@ -1,6 +1,3 @@
-#ifndef _WIN32
-#define _POSIX_C_SOURCE 200809L
-#endif
 #include "benchmark.h"
 #include "index.h"
 #include "search.h"
@@ -11,24 +8,20 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#ifdef _WIN32
-#include <windows.h>
-#else
 #include <time.h>
-#endif
 
+/* Current time in milliseconds, using only standard C.
+   timespec_get is the C11 wall clock and works on Windows, macOS and Linux.
+   TIME_UTC is defined only by C libraries that provide timespec_get, so an
+   older compiler falls back to clock(), which every C compiler has. */
 double benchmark_now_ms(void)
 {
-#ifdef _WIN32
-    LARGE_INTEGER ticks, frequency;
-    QueryPerformanceFrequency(&frequency);
-    QueryPerformanceCounter(&ticks);
-    return 1000.0 * ticks.QuadPart / frequency.QuadPart;
-#else
+#ifdef TIME_UTC
     struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
+    if (timespec_get(&ts, TIME_UTC) == TIME_UTC)
+        return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
 #endif
+    return 1000.0 * (double)clock() / CLOCKS_PER_SEC;
 }
 
 /* Read each document once per query. Keep only matches for this query
