@@ -11,11 +11,6 @@
 #include <limits.h>
 #include <stdio.h>
 #include <string.h>
-#ifdef _WIN32
-#include <direct.h>
-#else
-#include <sys/stat.h>
-#endif
 
 static const char *const options[] = {
     "Load Documents", "Build Index", "Search", "Statistics",
@@ -107,14 +102,8 @@ static int output_path(char path[MAX_PATH_LEN], const char *stem, const char *ex
     int n = snprintf(path, MAX_PATH_LEN, "%s%s%s", plain ? "output/" : "",
                      name, strchr(leaf, '.') ? "" : ext);
     if (n < 0 || n >= MAX_PATH_LEN) { puts("File path too long."); return 0; }
-    if (plain && saving) {
-#ifdef _WIN32
-        int status = _mkdir("output");
-#else
-        int status = mkdir("output", 0777);
-#endif
-        if (status && errno != EEXIST) { puts("Could not create output folder."); return 0; }
-    }
+    /* Standard C cannot create folders, so output/ ships with the project
+       (output/.gitkeep) instead of being made here. */
     return 1;
 }
 
