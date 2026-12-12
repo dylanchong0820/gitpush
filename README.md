@@ -24,7 +24,7 @@ Run it from the project folder so that `stopwords.txt` is found. `make clean` re
 | 11. Save Statistics | Save index statistics to a text file |
 | 8. Exit | Quit |
 
-Saved files go in `output/`, which is created automatically. Press Enter to accept the default name, or type a name. The file extension is added for you.
+Saved files go in the `output/` folder that comes with the project (keep it next to the program). Press Enter to accept the default name, or type a name. The file extension is added for you.
 
 ## Datasets
 | Folder | Stage | Source | Documents | Words |
