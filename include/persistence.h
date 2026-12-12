@@ -2,6 +2,7 @@
 #define PERSISTENCE_H
 
 #include "common.h"
+int export_statistics_txt(const InvertedIndex* idx, const char* filepath);
 
 int save_index_binary(const InvertedIndex* idx, const char* filepath);
 InvertedIndex* load_index_binary(const char* filepath);
