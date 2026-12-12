@@ -10,6 +10,10 @@ make
 ```
 Run it from the project folder so that `stopwords.txt` is found. `make clean` removes build files.
 
+**On Windows:** gcc adds `.exe`, so the program is `search_engine.exe` (a prebuilt copy is included). Run it with `search_engine.exe`, or `.\search_engine.exe` in PowerShell.
+If `make` is not found, use `mingw32-make`. `make clean` uses `rm`, so run it in an MSYS2 or Git Bash terminal.
+The GUI target (below) is named `search_gui.exe` on every system.
+
 ## Optional GUI (GTK4)
 The GUI is an optional advanced feature (GTK use approved by the module convenor). GTK4 is only used for the window; loading, indexing, search, ranking and the benchmark are the same C code the console program uses. The console program above does not need GTK.
 
