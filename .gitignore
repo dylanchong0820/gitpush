@@ -6,3 +6,4 @@ output/*.bin
 output/*.csv
 output/*.txt
 data/*.txt
+search_gui.exe
