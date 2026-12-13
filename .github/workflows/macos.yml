@@ -1,0 +1,19 @@
+name: macOS build and benchmark
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install gtk4 pkgconf
+      - run: make CC=clang all gui
+      - name: Check filename and numeric relevance judgments
+        run: |
+          mkdir sample
+          echo "retrieval example" > "sample/sample paper.txt"
+          printf '1\nsample\n2\n7\n1\n1\nretrieval\nfile:sample paper.txt\n\nretrieval\n0\n\n\n8\n' | ./search_engine > report.log
+          cat report.log
+          grep -q 'Queries evaluated: 2' report.log
+          test "$(grep -c 'P@1 1.0000, R@1 1.0000' report.log)" -eq 6
