@@ -125,6 +125,7 @@ InvertedIndex *build_index(Document *docs, int count, const StopwordList *stopwo
     if (!idx) return NULL;
     for (int i = 0; i < count; ++i) {
         char *content = read_file_content(docs[i].filepath);
+        if (!content) { free_index(idx); return NULL; }
         normalize_text(content);
         int n;
         char **tokens = tokenize_text(content, stopwords, &n);
@@ -388,6 +389,7 @@ static void replace_documents(View *v, Document *docs, int count, InvertedIndex 
     free_index(v->index);
     free(v->docs);
     v->index = index;
+    gtk_editable_set_text(GTK_EDITABLE(v->judgments), "");
     v->docs = docs;
     v->count = count;
     gtk_string_list_splice(v->titles, 0, g_list_model_get_n_items(G_LIST_MODEL(v->titles)), NULL);
@@ -514,22 +516,36 @@ static void benchmark(View *v)
     }
     fprintf(input, "%d\n%d\n%s\n", gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(v->limit)),
             gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(v->repeats)), query);
-    char **ids = g_strsplit_set(gtk_editable_get_text(GTK_EDITABLE(v->judgments)), ", ", -1);
+    const char *entries = gtk_editable_get_text(GTK_EDITABLE(v->judgments));
+    char **groups = g_strsplit(entries, ",", -1);
     gboolean valid = TRUE;
-    for (int i = 0; ids[i]; i++) {
-        if (!*ids[i]) continue;
-        char *end;
-        gint64 id = g_ascii_strtoll(ids[i], &end, 10);
-        if (*end || id < 0 || id >= v->count) { valid = FALSE; break; }
-        fprintf(input, "%d\n", (int)id);
+    for (int i = 0; valid && groups[i]; ++i) {
+        char *group = g_strstrip(groups[i]);
+        if (!*group) continue;
+        /* Preserve spaces in filenames and accept the original space-separated IDs. */
+        char **items = g_str_has_prefix(group, "file:") ? g_strsplit(group, ",", 1)
+                                                      : g_strsplit_set(group, " \t", -1);
+        for (int j = 0; items[j]; ++j) {
+            if (!*items[j]) continue;
+            int id = benchmark_document_id(v->index, items[j]);
+            if (id < 0) {
+                char *message = g_strdup_printf("Unknown document: %s. Use an ID or file:filename.txt.", items[j]);
+                show(v, message);
+                g_free(message);
+                valid = FALSE;
+                break;
+            }
+            fprintf(input, "%d\n", id);
+        }
+        g_strfreev(items);
     }
-    g_strfreev(ids);
+    g_strfreev(groups);
     if (valid) {
         fputs("\n\n", input);
         rewind(input);
         benchmark_session(v->index, v->stopwords, input, out);
         show_report(v, out);
-    } else { fclose(out); show(v, "Use document IDs from the document list, separated by commas."); }
+    } else fclose(out);
     fclose(input);
 }
 
@@ -687,7 +703,7 @@ static void open_window(GtkApplication *app, gpointer data)
     gtk_expander_set_child(GTK_EXPANDER(advanced), line);
     v->repeats = number(line, "Repetitions", 1);
     v->judgments = gtk_entry_new();
-    gtk_entry_set_placeholder_text(GTK_ENTRY(v->judgments), "Relevant document IDs (optional)");
+    gtk_entry_set_placeholder_text(GTK_ENTRY(v->judgments), "Relevant IDs or file:name.txt, comma-separated");
     gtk_widget_set_hexpand(v->judgments, TRUE);
     gtk_box_append(GTK_BOX(line), v->judgments);
     button(line, "Benchmark", G_CALLBACK(benchmark), v);
@@ -711,7 +727,7 @@ static void open_window(GtkApplication *app, gpointer data)
 
 int main(int argc, char **argv)
 {
-    if (argc > 2) { fprintf(stderr, "Usage: search_gui.exe [DOCUMENT_FOLDER]\n"); return 1; }
+    if (argc > 2) { fprintf(stderr, "Usage: %s [DOCUMENT_FOLDER]\n", argv[0]); return 1; }
     View v = {0};
     v.initial_folder = argv[1];
     v.stopwords = load_stopwords("stopwords.txt");
