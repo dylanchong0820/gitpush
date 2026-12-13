@@ -109,8 +109,10 @@ static int compare_terms(const void *a, const void *b)
 
 static bool read_line(FILE *input, FILE *out, const char *prompt, char *line, int size)
 {
-    fputs(prompt, out);
-    fflush(out);
+    if (input == stdin) {
+        fputs(prompt, out);
+        fflush(out);
+    }
     if (!fgets(line, size, input)) return false;
     if (!strchr(line, '\n') && !feof(input)) {
         int ch;
@@ -142,29 +144,32 @@ static bool read_number(FILE *input, FILE *out, const char *prompt, int *value)
     return false;
 }
 
+int benchmark_document_id(const InvertedIndex *idx, const char *entry)
+{
+    if (strncmp(entry, "file:", 5) == 0) {
+        for (int i = 0; i < idx->total_docs; ++i) {
+            const char *name = idx->docs[i].filepath;
+            for (const char *p = name; *p; ++p)
+                if (*p == '/' || *p == '\\') name = p + 1;
+            if (strcmp(name, entry + 5) == 0) return idx->docs[i].doc_id;
+        }
+        return -1;
+    }
+    char *end;
+    errno = 0;
+    long id = strtol(entry, &end, 10);
+    if (errno || end == entry || *end || id < 0 || id >= idx->total_docs) return -1;
+    return (int)id;
+}
+
 static int judgments(FILE *input, FILE *out, int *ids, const InvertedIndex *idx)
 {
-    char line[128];
+    char line[MAX_PATH_LEN + 8];
     int count = 0;
     while (read_line(input, out, "Relevant document ID or file:name (Enter to finish): ", line, sizeof line)) {
         if (!*line) return count;
-        char *end;
-        errno = 0;
-        long id = strtol(line, &end, 10);
-        if (strncmp(line, "file:", 5) == 0) {
-            id = -1;
-            for (int i = 0; i < idx->total_docs; ++i) {
-                const char *name = idx->docs[i].filepath;
-                for (const char *p = name; *p; ++p)
-                    if (*p == '/' || *p == '\\') name = p + 1;
-                if (strcmp(name, line + 5) == 0) {
-                    id = idx->docs[i].doc_id;
-                    break;
-                }
-            }
-            end = line + strlen(line);
-        }
-        if (errno || *end || id < 0 || id >= idx->total_docs) {
+        int id = benchmark_document_id(idx, line);
+        if (id < 0) {
             fprintf(out, "%s\n", "Unknown ID.");
             continue;
         }

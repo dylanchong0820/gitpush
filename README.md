@@ -12,23 +12,50 @@ Run it from the project folder so that `stopwords.txt` is found. `make clean` re
 
 **On Windows:** gcc adds `.exe`, so the program is `search_engine.exe` (a prebuilt copy is included). Run it with `search_engine.exe`, or `.\search_engine.exe` in PowerShell.
 If `make` is not found, use `mingw32-make`. `make clean` uses `rm`, so run it in an MSYS2 or Git Bash terminal.
-The GUI target (below) is named `search_gui.exe` on every system.
 
-## Optional GUI (GTK4)
-The GUI is an optional advanced feature (GTK use approved by the module convenor). GTK4 is only used for the window; loading, indexing, search, ranking and the benchmark are the same C code the console program uses. The console program above does not need GTK.
+## Start the GUI
 
-Install GTK4 once:
-- **macOS** (Homebrew): `brew install gtk4 pkg-config`
-- **Windows** (MSYS2, UCRT64 shell): `pacman -S mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-gtk4 mingw-w64-ucrt-x86_64-pkgconf make`
-- **Linux** (Debian/Ubuntu): `sudo apt install libgtk-4-dev pkg-config`
+Open a terminal in the project folder containing `Makefile` and `stopwords.txt`. Choose your operating system below. The first command installs the dependencies once. The second builds the GUI, and the third launches it with the current folder indexed. GTK 4.12 or newer is required. The console version works without GTK.
 
-Then build and run from the project folder:
+### macOS
+
+Use Terminal with [Homebrew](https://brew.sh/) and the Xcode Command Line Tools installed.
+
 ```bash
-make gui
-./search_gui.exe              # choose a folder with Load Documents
-./search_gui.exe stage1_data  # or load and index a folder straight away
+brew install gtk4 pkgconf
+make gui CC=clang
+./search_gui .
 ```
-The window has Load Documents / Build Index, Load Index / Save Index, Search with a top-results limit, View Document, Statistics, Save Search Results / Save Statistics, and a Benchmark panel (K, repetitions and relevant document IDs).
+
+### Windows
+
+Open **MSYS2 UCRT64** from the Start menu. To change folders, type `cd ` followed by the project path in quotes, for example `cd "/c/Users/YourName/Downloads/gitpush-main"`.
+
+```bash
+pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-gtk4 mingw-w64-ucrt-x86_64-pkgconf make
+make gui
+./search_gui.exe .
+```
+
+### Linux
+
+On Ubuntu 24.04 or a Debian release with GTK 4.12 or newer, run
+
+```bash
+sudo apt install build-essential libgtk-4-dev pkg-config
+make gui
+./search_gui .
+```
+
+### Try a search and benchmark
+
+1. Keep the final dot in the launch command for this example. Type `retrieval` and click **Search**. Look for `cranfield-validation.txt` in the results.
+2. Expand **Benchmark settings and run**. Enter `file:cranfield-validation.txt` in the relevant documents field and click **Benchmark**. The report compares linear scan, hash index and binary lookup.
+3. To search the coursework collection, click **Load Documents**, select `stage1_data` or `stage3_data`, then click **Build Index**. You can also replace the dot in the launch command with either folder name to index it automatically.
+
+The GUI accepts comma-separated document IDs and filenames, including names with spaces. For example, with Stage 3 loaded, try `file:081.txt, file:081 copy.txt`. Use the exact filenames shown in the document list.
+
+Use **View Document** to read a file, **Statistics** to inspect the index, or the sidebar buttons to save results, statistics or an index. **Load Index** reopens a saved index.
 
 ## Menu
 | Option | What it does |
@@ -66,7 +93,7 @@ Load the documents and build the index first. Then enter:
 3. for each query: the query text, then one relevant document ID per line, then a blank line. A blank query ends the run.
 
 The output covers index build time, index memory, per-query P@K, R@K and reciprocal rank, plus mean and worst latency, MRR and throughput for each method.
-Relevant documents can also be entered as `file:name.txt`. On macOS, use numeric IDs instead.
+Relevant documents can also be entered as `file:name.txt`. Use one entry per line in the console.
 
 ## File formats
 **Search results (`output/report.csv`)** — one row per result:
