@@ -13,9 +13,13 @@ Run it from the project folder so that `stopwords.txt` is found. `make clean` re
 **On Windows:** gcc adds `.exe`, so the program is `search_engine.exe` (a prebuilt copy is included). Run it with `search_engine.exe`, or `.\search_engine.exe` in PowerShell.
 If `make` is not found, use `mingw32-make`. `make clean` uses `rm`, so run it in an MSYS2 or Git Bash terminal.
 
+Folder listing uses `dirent.h` (POSIX), because standard C has no directory functions. It is included with gcc on macOS, Linux and MinGW on Windows. The module convenor confirmed this is acceptable with gcc.
+
 ## Start the GUI
 
-Open a terminal in the project folder containing `Makefile` and `stopwords.txt`. Choose your operating system below. The first command installs the dependencies once. The second builds the GUI, and the third launches it with the current folder indexed. GTK 4.12 or newer is required. The console version works without GTK.
+The GUI is an optional advanced feature; the module convenor approved the use of GTK4. GTK is only used for the window. Loading, indexing, search, ranking and the benchmark are the same C code as the console program.
+
+Open a terminal in the project folder containing `Makefile` and `stopwords.txt`. Choose your operating system below. The first command installs the dependencies once. The second builds the GUI, and the third launches it with the Stage 1 collection indexed. GTK 4.12 or newer is required. The console version works without GTK.
 
 ### macOS
 
@@ -24,7 +28,7 @@ Use Terminal with [Homebrew](https://brew.sh/) and the Xcode Command Line Tools 
 ```bash
 brew install gtk4 pkgconf
 make gui CC=clang
-./search_gui .
+./search_gui stage1_data
 ```
 
 ### Windows
@@ -34,8 +38,10 @@ Open **MSYS2 UCRT64** from the Start menu. To change folders, type `cd ` followe
 ```bash
 pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-gtk4 mingw-w64-ucrt-x86_64-pkgconf make
 make gui
-./search_gui.exe .
+./search_gui.exe stage1_data
 ```
+
+Run `search_gui.exe` from the MSYS2 UCRT64 terminal. Double-clicking it elsewhere will report missing GTK DLLs.
 
 ### Linux
 
@@ -44,14 +50,14 @@ On Ubuntu 24.04 or a Debian release with GTK 4.12 or newer, run
 ```bash
 sudo apt install build-essential libgtk-4-dev pkg-config
 make gui
-./search_gui .
+./search_gui stage1_data
 ```
 
 ### Try a search and benchmark
 
-1. Keep the final dot in the launch command for this example. Type `retrieval` and click **Search**. Look for `cranfield-validation.txt` in the results.
-2. Expand **Benchmark settings and run**. Enter `file:cranfield-validation.txt` in the relevant documents field and click **Benchmark**. The report compares linear scan, hash index and binary lookup.
-3. To search the coursework collection, click **Load Documents**, select `stage1_data` or `stage3_data`, then click **Build Index**. You can also replace the dot in the launch command with either folder name to index it automatically.
+1. With `stage1_data` loaded, type `space shuttle` and click **Search**. Posts from `sci.space` should rank at the top.
+2. Expand **Benchmark settings and run**. Enter relevant documents, for example `file:sci.space_59872.txt`, and click **Benchmark**. The report compares linear scan, hash index and binary lookup.
+3. To switch collection, click **Load Documents**, select `stage1_data` or `stage3_data`, then click **Build Index**. You can also put the other folder name in the launch command.
 
 The GUI accepts comma-separated document IDs and filenames, including names with spaces. For example, with Stage 3 loaded, try `file:081.txt, file:081 copy.txt`. Use the exact filenames shown in the document list.
 
@@ -76,7 +82,7 @@ Saved files go in the `output/` folder that comes with the project (keep it next
 ## Datasets
 | Folder | Stage | Source | Documents | Words |
 |---|---|---|---|---|
-| `stage1_data/` | Stage 1 | 20 Newsgroups (UCI), random posts drawn from all 20 groups | 300 | ~157,000 |
+| `stage1_data/` | Stage 1 | 20 Newsgroups (UCI), 15 random posts from each of the 20 newsgroups | 300 | ~157,000 |
 | `stage3_data/` | Stage 3 | BBC Sport (Greene & Cunningham, 2006), 5 sports | 737 | ~251,000 |
 
 Stage 2 was validated on the Cranfield collection (1,400 documents, 225 queries); see `cranfield-validation.txt`.
@@ -101,7 +107,7 @@ Relevant documents can also be entered as `file:name.txt`. Use one entry per lin
 
 **Statistics (`output/report.txt`)** — plain text: documents, total terms, unique terms, postings, hash buckets and averages.
 
-**Index (`output/index.bin`)** — binary, little-endian:
+**Index (`output/index.bin`)** — binary, written in the machine's native byte order (little-endian on Windows PCs and Macs); the byte-order check value makes the loader reject a file from a machine with a different byte order:
 1. Header: magic `SIDX`, version `1`, byte-order check, table size, document count, term count, posting count, total corpus terms (64-bit)
 2. Document records: `doc_id`, file path (256 bytes), title (256 bytes), total terms, unique terms
 3. Term records: bucket number, term length, term bytes, document frequency, posting count, then the postings as (`doc_id`, `term_freq`) pairs
@@ -109,10 +115,17 @@ Relevant documents can also be entered as `file:name.txt`. Use one entry per lin
 
 ## Project structure
 ```
-src/        main.c, file_loader.c, tokenizer.c, index.c, search.c, persistence.c, ui.c, benchmark.c
-include/    header files
-tests/      unit tests and the TF-IDF worked example
-stopwords.txt
+src/                      main.c, file_loader.c, tokenizer.c, index.c, search.c, persistence.c, ui.c, benchmark.c
+include/                  header files
+tests/                    unit tests and the TF-IDF worked example
+stage1_data/              Stage 1 dataset (20 Newsgroups)
+stage3_data/              Stage 3 dataset (BBC Sport)
+output/                   saved results, statistics and index files
+.github/workflows/        automatic macOS build and benchmark check
+search_engine.exe         prebuilt Windows console program
+cranfield-validation.txt  Stage 2 benchmark output
+stopwords.txt             stopword list
+Makefile
 ```
 
 ## Team
