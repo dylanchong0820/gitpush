@@ -13,6 +13,12 @@ Run it from the project folder so that `stopwords.txt` is found. `make clean` re
 **On Windows:** gcc adds `.exe`, so the program is `search_engine.exe` (a prebuilt copy is included). Run it with `search_engine.exe`, or `.\search_engine.exe` in PowerShell.
 If `make` is not found, use `mingw32-make`. `make clean` uses `rm`, so run it in an MSYS2 or Git Bash terminal.
 
+**Without `make`:** if only gcc is installed, build the program with one command from the project folder:
+```bash
+gcc -std=c11 -Iinclude -o search_engine src/main.c src/file_loader.c src/tokenizer.c src/index.c src/search.c src/persistence.c src/ui.c src/benchmark.c -lm
+```
+On Windows this creates `search_engine.exe` (gcc adds `.exe`) and replaces the prebuilt copy.
+
 Folder listing uses `dirent.h` (POSIX), because standard C has no directory functions. It is included with gcc on macOS, Linux and MinGW on Windows. The module convenor confirmed this is acceptable with gcc.
 
 ## Start the GUI
@@ -54,6 +60,16 @@ sudo apt install build-essential libgtk-4-dev pkg-config
 make gui
 ./search_gui .
 ```
+
+### Without `make`
+
+If `make` is missing but GTK4 and pkg-config are installed, build the GUI with one command from the project folder (MSYS2 UCRT64, macOS Terminal or Linux; not Command Prompt or PowerShell):
+
+```bash
+gcc -std=c11 -Iinclude -DWITH_GTK $(pkg-config --cflags gtk4) -o search_gui src/ui.c src/file_loader.c src/tokenizer.c src/index.c src/search.c src/persistence.c src/benchmark.c $(pkg-config --libs gtk4) -lm
+```
+
+`src/main.c` is left out because the GUI has its own `main` in `ui.c`. On Windows this creates `search_gui.exe`.
 
 ### Try a search and benchmark
 
