@@ -5,5 +5,5 @@ test_runner
 output/*.bin
 output/*.csv
 output/*.txt
-data/*.txt
 search_gui.exe
+search_gui
