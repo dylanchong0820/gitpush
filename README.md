@@ -19,7 +19,7 @@ Folder listing uses `dirent.h` (POSIX), because standard C has no directory func
 
 The GUI is an optional advanced feature; the module convenor approved the use of GTK4. GTK is only used for the window. Loading, indexing, search, ranking and the benchmark are the same C code as the console program.
 
-Open a terminal in the project folder containing `Makefile` and `stopwords.txt`. Choose your operating system below. The first command installs the dependencies once. The second builds the GUI, and the third launches it with the Stage 1 collection indexed. GTK 4.12 or newer is required. The console version works without GTK.
+Open a terminal in the project folder containing `Makefile` and `stopwords.txt`. Choose your operating system below. The first command installs the dependencies once. The second builds the GUI, and the third launches it with the current folder indexed. GTK 4.12 or newer is required. The console version works without GTK.
 
 ### macOS
 
@@ -28,7 +28,7 @@ Use Terminal with [Homebrew](https://brew.sh/) and the Xcode Command Line Tools 
 ```bash
 brew install gtk4 pkgconf
 make gui CC=clang
-./search_gui stage1_data
+./search_gui .
 ```
 
 ### Windows
@@ -38,7 +38,7 @@ Open **MSYS2 UCRT64** from the Start menu. To change folders, type `cd ` followe
 ```bash
 pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-gtk4 mingw-w64-ucrt-x86_64-pkgconf make
 make gui
-./search_gui.exe stage1_data
+./search_gui.exe .
 ```
 
 Run `search_gui.exe` from the MSYS2 UCRT64 terminal. Double-clicking it elsewhere will report missing GTK DLLs.
@@ -50,14 +50,14 @@ On Ubuntu 24.04 or a Debian release with GTK 4.12 or newer, run
 ```bash
 sudo apt install build-essential libgtk-4-dev pkg-config
 make gui
-./search_gui stage1_data
+./search_gui .
 ```
 
 ### Try a search and benchmark
 
-1. With `stage1_data` loaded, type `space shuttle` and click **Search**. Posts from `sci.space` should rank at the top.
-2. Expand **Benchmark settings and run**. Enter relevant documents, for example `file:sci.space_59872.txt`, and click **Benchmark**. The report compares linear scan, hash index and binary lookup.
-3. To switch collection, click **Load Documents**, select `stage1_data` or `stage3_data`, then click **Build Index**. You can also put the other folder name in the launch command.
+1. Keep the final dot in the launch command for this example. Type `retrieval` and click **Search**. Look for `cranfield-validation.txt` in the results.
+2. Expand **Benchmark settings and run**. Enter `file:cranfield-validation.txt` in the relevant documents field and click **Benchmark**. The report compares linear scan, hash index and binary lookup.
+3. To search the coursework collection, click **Load Documents**, select `stage1_data` or `stage3_data`, then click **Build Index**. You can also replace the dot in the launch command with either folder name to index it automatically.
 
 The GUI accepts comma-separated document IDs and filenames, including names with spaces. For example, with Stage 3 loaded, try `file:081.txt, file:081 copy.txt`. Use the exact filenames shown in the document list.
 
