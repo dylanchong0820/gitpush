@@ -33,6 +33,8 @@ make gui CC=clang
 
 ### Windows
 
+Install [MSYS2](https://www.msys2.org) first. It is not included with Windows, and it provides the terminal, gcc, make and GTK4 used below.
+
 Open **MSYS2 UCRT64** from the Start menu. To change folders, type `cd ` followed by the project path in quotes, for example `cd "/c/Users/YourName/Downloads/gitpush-main"`.
 
 ```bash
