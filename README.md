@@ -83,9 +83,10 @@ Saved files go in the `output/` folder that comes with the project (keep it next
 | Folder | Stage | Source | Documents | Words |
 |---|---|---|---|---|
 | `stage1_data/` | Stage 1 | 20 Newsgroups (UCI), 15 random posts from each of the 20 newsgroups | 300 | ~157,000 |
+| `stage2_data/` | Stage 2 | Cranfield collection ([cranfield-trec-dataset](https://github.com/oussbenk/cranfield-trec-dataset)), one file per abstract named by Cranfield document number (`cran_0001.txt` to `cran_1400.txt`) | 1,400 | ~247,000 |
 | `stage3_data/` | Stage 3 | BBC Sport (Greene & Cunningham, 2006), 5 sports | 737 | ~251,000 |
 
-Stage 2 was validated on the Cranfield collection (1,400 documents, 225 queries); see `cranfield-validation.txt`.
+Stage 2 was validated on the Cranfield collection (1,400 documents, 225 queries, 1,837 relevance judgments); see `cranfield-validation.txt`.
 For newsgroup posts, the loader uses the `Subject:` line as the title and skips the email headers when indexing.
 
 ## Text processing and stopwords
@@ -123,6 +124,7 @@ src/                      main.c, file_loader.c, tokenizer.c, index.c, search.c,
 include/                  header files
 tests/                    unit tests and the TF-IDF worked example
 stage1_data/              Stage 1 dataset (20 Newsgroups)
+stage2_data/              Stage 2 dataset (Cranfield)
 stage3_data/              Stage 3 dataset (BBC Sport)
 output/                   saved results, statistics and index files
 .github/workflows/        automatic macOS build and benchmark check
