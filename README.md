@@ -2,6 +2,13 @@
 Group **Git Push** — COMP1028 Group Coursework (Autumn 2026).
 A search engine in standard C (C11) with a console menu and an optional GTK4 GUI. It builds an inverted index, ranks results with TF-IDF and compares three search methods.
 
+## Quick start on Windows (no install needed)
+1. Download the ZIP (**Code → Download ZIP** on GitHub) and right-click it → **Extract All**. Do not run the program from inside the ZIP.
+2. Open the extracted folder and double-click `search_engine.exe`. It runs on Windows 10/11 without installing anything.
+3. Choose **1. Load Documents** and type `stage1_data`, `stage2_data` or `stage3_data`, then **2. Build Index**.
+
+Keep `search_engine.exe` in the extracted folder, next to `stopwords.txt`, `output/` and the data folders.
+
 ## Build & Run
 Requires `gcc` and `make` (macOS, Linux, or Windows with MinGW).
 ```bash
