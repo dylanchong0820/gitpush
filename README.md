@@ -88,6 +88,10 @@ Saved files go in the `output/` folder that comes with the project (keep it next
 Stage 2 was validated on the Cranfield collection (1,400 documents, 225 queries); see `cranfield-validation.txt`.
 For newsgroup posts, the loader uses the `Subject:` line as the title and skips the email headers when indexing.
 
+## Text processing and stopwords
+Documents and queries are processed the same way: text is converted to lowercase, every character that is not a letter or digit becomes a space, and the text is split into words.
+Stopwords are the 127 common English words listed in `stopwords.txt`, one per line (e.g. `the`, `and`, `is`). They are removed from documents before indexing and from queries before searching. The list is read at startup from the folder the program is run in; if `stopwords.txt` is missing, no words are removed.
+
 ## Ranking
 score(d, q) = Σ over distinct query terms t in d of (1 + ln tf(t,d)) × ln(1 + N / df(t))
 Ties are broken by ascending document ID.
